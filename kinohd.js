@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.6.0';
+    var PLUGIN_VERSION = '0.6.1';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -444,7 +444,7 @@
                                 var eStr = formatErr(err);
                                 log('Filmix post ERR: ' + eStr);
                                 reject('post #' + best.id + ': ' + eStr);
-                            });
+                            }, false, { headers: { 'User-Agent': '', 'Accept': '' } });
                         }, function (err) {
                             var eStr = formatErr(err);
                             log('Filmix search ERR: ' + eStr);
@@ -453,7 +453,7 @@
                                 return;
                             }
                             reject('search: ' + eStr);
-                        });
+                        }, false, { headers: { 'User-Agent': '', 'Accept': '' } });
                     }
 
                     runSearch(0);
