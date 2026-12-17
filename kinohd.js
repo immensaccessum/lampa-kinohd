@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '0.9.5';
+    var PLUGIN_VERSION = '0.9.6';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -466,12 +466,12 @@
             callback(z01RchState.connectionId);
             return;
         }
+        z01RchState.waiters.push(callback);
+        if (z01RchState.connecting) return;
         if (forceReconnect) {
             z01RchState.ready = false;
             z01RchState.connectionId = '';
         }
-        z01RchState.waiters.push(callback);
-        if (z01RchState.connecting) return;
         z01RchState.connecting = true;
 
         function flushWaiters(connId) {
