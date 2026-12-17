@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '0.9.3';
+    var PLUGIN_VERSION = '0.9.4';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -930,7 +930,7 @@
 
                     var bg = st.status === 'ok' ? 'rgba(60,180,90,0.2)' : 'rgba(255,255,255,0.07)';
                     var row = $(
-                        '<div class="selector" style="padding: 1em 1.5em; margin: 0.45em 1em; border-radius: 0.6em; background: ' + bg + ';">' +
+                        '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.45em 1em; border-radius: 0.6em; background: ' + bg + ';">' +
                             '<div style="font-size: 1.15em; font-weight: 600;">' + badge + ' ' + st.title + '</div>' +
                             '<div style="font-size: 0.9em; opacity: 0.8; margin-top: 0.25em;">' + sub + '</div>' +
                         '</div>'
@@ -966,7 +966,7 @@
             // Уровень 2 (сериалы): Папки сезонов
             if (seasonKeys.length > 0 && state.selectedSeason === null) {
                 var backToSources = $(
-                    '<div class="selector" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.14);">' +
+                    '<div class="selector kino-item" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.14);">' +
                         '<div style="font-size: 1.05em; font-weight: 600;">⬅️ Все источники</div>' +
                     '</div>'
                 );
@@ -982,7 +982,7 @@
                 seasonKeys.forEach(function (sNum) {
                     var eps = seasonsMap[sNum];
                     var folder = $(
-                        '<div class="selector" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.09);">' +
+                        '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.09);">' +
                             '<div style="font-size: 1.15em; font-weight: 600;">📁 Сезон ' + sNum + '</div>' +
                             '<div style="font-size: 0.9em; opacity: 0.75; margin-top: 0.25em;">Серий: ' + eps.length + '</div>' +
                         '</div>'
@@ -1007,7 +1007,7 @@
             // Уровень 3 (серии выбранного сезона) или Уровень 2 (фильм)
             var backLabel = state.selectedSeason !== null ? '⬅️ Сезоны (' + src.title + ')' : '⬅️ Все источники';
             var backRow = $(
-                '<div class="selector" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.14);">' +
+                '<div class="selector kino-item" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.14);">' +
                     '<div style="font-size: 1.05em; font-weight: 600;">' + backLabel + '</div>' +
                 '</div>'
             );
@@ -1030,7 +1030,7 @@
 
             itemsToShow.forEach(function (item, idx) {
                 var row = $(
-                    '<div class="selector" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
+                    '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
                         '<div style="font-size: 1.1em; font-weight: 600;">' + (item.title || movie.search_title) + '</div>' +
                         '<div style="font-size: 0.88em; opacity: 0.75; margin-top: 0.3em;">' +
                             [src.title, item.translation, item.quality].filter(Boolean).join(' • ') +
@@ -1180,7 +1180,28 @@
         container.append(btn);
     }
 
+    function injectStyles() {
+        if (document.getElementById('kino-plugin-styles')) return;
+        var css = [
+            '.kino-item, .kino-copy-btn { transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease; }',
+            '.kino-item.focus, .kino-item.hover {',
+            '  background: rgba(255, 255, 255, 0.28) !important;',
+            '  box-shadow: 0 0 0 3px #ffffff, 0 8px 24px rgba(0, 0, 0, 0.45);',
+            '  transform: scale(1.012);',
+            '}',
+            '.kino-copy-btn.focus, .kino-copy-btn.hover {',
+            '  background: rgba(255, 190, 0, 0.55) !important;',
+            '  box-shadow: 0 0 0 3px #ffffff;',
+            '}'
+        ].join('\n');
+        var style = document.createElement('style');
+        style.id = 'kino-plugin-styles';
+        style.textContent = css;
+        document.head.appendChild(style);
+    }
+
     function init() {
+        injectStyles();
         Lampa.Component.add(PLUGIN_ID, KinoComponent);
         Lampa.Listener.follow('full', addButtonToCard);
 
