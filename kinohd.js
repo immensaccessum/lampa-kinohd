@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.6.1';
+    var PLUGIN_VERSION = '0.7.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -385,15 +385,15 @@
                                     pl.movie.forEach(function (entry) {
                                         if (!entry || !entry.link) return;
                                         var variants = expandFilmixLink(entry.link);
-                                        variants.forEach(function (v) {
-                                            streams.push({
-                                                title: best.title || movie.search_title,
-                                                season: 0,
-                                                episode: 0,
-                                                quality: v.quality,
-                                                translation: entry.translation || 'Оригинал',
-                                                url: v.url
-                                            });
+                                        if (!variants.length) return;
+                                        streams.push({
+                                            title: best.title || movie.search_title,
+                                            season: 0,
+                                            episode: 0,
+                                            quality: variants.map(function (v) { return v.quality; }).join(' / '),
+                                            translation: entry.translation || 'Оригинал',
+                                            url: variants[0].url,
+                                            qualities: variants
                                         });
                                     });
                                 }
@@ -416,18 +416,22 @@
                                                     ? ep.qualities.slice().sort(function (a, b) { return b - a; })
                                                     : ['auto'];
 
-                                                var topQ = quals[0];
-                                                var url = ep.link.indexOf('%s') !== -1
-                                                    ? ep.link.replace('%s', String(topQ))
-                                                    : ep.link;
+                                                var variants = quals.map(function (q) {
+                                                    var qLabel = q === 'auto' ? 'auto' : q + 'p';
+                                                    var qUrl = ep.link.indexOf('%s') !== -1
+                                                        ? ep.link.replace('%s', String(q))
+                                                        : ep.link;
+                                                    return { quality: qLabel, url: qUrl };
+                                                });
 
                                                 streams.push({
                                                     title: (best.title || movie.search_title) + ' — S' + seasonKey + 'E' + epKey,
                                                     season: seasonNum,
                                                     episode: parseInt(epKey, 10) || 0,
-                                                    quality: topQ === 'auto' ? 'auto' : topQ + 'p',
+                                                    quality: variants.map(function (v) { return v.quality; }).join(' / '),
                                                     translation: trName,
-                                                    url: url
+                                                    url: variants[0].url,
+                                                    qualities: variants
                                                 });
                                             });
                                         });
@@ -763,19 +767,53 @@
                 );
 
                 row.on('hover:enter', function () {
-                    var playlist = itemsToShow.map(function (el) {
+                    function buildPlayerItem(el, chosenUrl) {
                         var obj = {
                             title: el.title || movie.search_title,
-                            url: el.url
+                            url: chosenUrl || el.url
                         };
+                        if (el.qualities && el.qualities.length > 1) {
+                            var qMap = {};
+                            el.qualities.forEach(function (q) {
+                                qMap[q.quality] = q.url;
+                            });
+                            obj.quality = qMap;
+                        }
                         if (el.subtitles && el.subtitles.length) {
                             obj.subtitles = el.subtitles;
                         }
                         return obj;
-                    });
-                    addLog('PLAY: ' + playlist[idx].url);
-                    Lampa.Player.play(playlist[idx]);
-                    Lampa.Player.playlist(playlist);
+                    }
+
+                    function startPlay(chosenUrl) {
+                        var playlist = itemsToShow.map(function (el, i) {
+                            return buildPlayerItem(el, i === idx ? chosenUrl : el.url);
+                        });
+                        addLog('PLAY: ' + playlist[idx].url);
+                        Lampa.Player.play(playlist[idx]);
+                        Lampa.Player.playlist(playlist);
+                    }
+
+                    if (item.qualities && item.qualities.length > 1 && Lampa.Select && Lampa.Select.show) {
+                        Lampa.Select.show({
+                            title: (item.translation || item.title || 'Качество'),
+                            items: item.qualities.map(function (q) {
+                                return {
+                                    title: q.quality,
+                                    url: q.url
+                                };
+                            }),
+                            onSelect: function (selected) {
+                                Lampa.Controller.toggle('content');
+                                startPlay(selected.url);
+                            },
+                            onBack: function () {
+                                Lampa.Controller.toggle('content');
+                            }
+                        });
+                    } else {
+                        startPlay(item.url);
+                    }
                 });
 
                 row.on('hover:focus', function (e) {
