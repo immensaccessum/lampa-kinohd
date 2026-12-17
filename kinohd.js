@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.3.0';
+    var PLUGIN_VERSION = '0.4.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -36,31 +36,40 @@
     }
 
     function copyText(text) {
+        var done = function () {
+            if (Lampa.Noty) Lampa.Noty.show('Лог скопирован в буфер');
+        };
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () {
-                if (Lampa.Noty) Lampa.Noty.show('Лог скопирован в буфер');
-            }).catch(function () {
-                fallbackCopy(text);
+            navigator.clipboard.writeText(text).then(done).catch(function () {
+                fallbackCopy(text, done);
             });
         } else {
-            fallbackCopy(text);
+            fallbackCopy(text, done);
         }
     }
 
-    function fallbackCopy(text) {
+    function fallbackCopy(text, onDone) {
         try {
             var ta = document.createElement('textarea');
             ta.value = text;
+            ta.setAttribute('readonly', '');
             ta.style.position = 'fixed';
-            ta.style.opacity = '0';
+            ta.style.top = '0';
+            ta.style.left = '0';
+            ta.style.opacity = '0.01';
             document.body.appendChild(ta);
             ta.focus();
             ta.select();
-            document.execCommand('copy');
+            ta.setSelectionRange(0, text.length);
+            var ok = document.execCommand('copy');
             document.body.removeChild(ta);
-            if (Lampa.Noty) Lampa.Noty.show('Лог скопирован в буфер');
+            if (ok) {
+                onDone();
+            } else if (Lampa.Noty) {
+                Lampa.Noty.show('Не удалось скопировать (execCommand=false)');
+            }
         } catch (e) {
-            if (Lampa.Noty) Lampa.Noty.show('Не удалось скопировать: ' + e.message);
+            if (Lampa.Noty) Lampa.Noty.show('Ошибка копирования: ' + e.message);
         }
     }
 
@@ -157,14 +166,18 @@
                                 seasons.sort(function (a, b) { return (a.season || 0) - (b.season || 0); });
                                 seasons.forEach(function (s) {
                                     if (!Array.isArray(s.episodes)) return;
+                                    var seasonNum = parseInt(s.season, 10) || 1;
                                     s.episodes.forEach(function (ep) {
                                         if (!ep || !ep.hls) return;
+                                        var epNum = parseInt(ep.episode, 10) || 0;
                                         var audio = ep.audio && Array.isArray(ep.audio.names) ? ep.audio.names.join(', ') : '';
                                         var subs = Array.isArray(ep.cc) ? ep.cc.map(function (c) {
                                             return { label: c.name || 'Sub', url: c.url };
                                         }) : [];
                                         streams.push({
-                                            title: ep.title || (movie.search_title + ' S' + s.season + 'E' + ep.episode),
+                                            title: ep.title || ('Серия ' + ep.episode),
+                                            season: seasonNum,
+                                            episode: epNum,
                                             quality: 'HLS',
                                             translation: audio,
                                             url: ep.hls,
@@ -191,6 +204,8 @@
                                 }
                                 streams.push({
                                     title: movie.search_title,
+                                    season: 0,
+                                    episode: 0,
                                     quality: 'HLS',
                                     translation: audioNames || 'Все озвучки (в плеере)',
                                     url: hlsMatch[1]
@@ -268,6 +283,8 @@
                                         variants.forEach(function (v) {
                                             streams.push({
                                                 title: best.title || movie.search_title,
+                                                season: 0,
+                                                episode: 0,
                                                 quality: v.quality,
                                                 translation: entry.translation || 'Оригинал',
                                                 url: v.url
@@ -281,6 +298,7 @@
                                     Object.keys(pl.playlist).forEach(function (seasonKey) {
                                         var translations = pl.playlist[seasonKey];
                                         if (!translations || typeof translations !== 'object') return;
+                                        var seasonNum = parseInt(seasonKey, 10) || 1;
 
                                         Object.keys(translations).forEach(function (trName) {
                                             var episodes = translations[trName];
@@ -301,6 +319,8 @@
 
                                                 streams.push({
                                                     title: (best.title || movie.search_title) + ' — S' + seasonKey + 'E' + epKey,
+                                                    season: seasonNum,
+                                                    episode: parseInt(epKey, 10) || 0,
                                                     quality: topQ === 'auto' ? 'auto' : topQ + 'p',
                                                     translation: trName,
                                                     url: url
@@ -363,18 +383,26 @@
     // 4. Компонент экрана парсинга и выбора источников в Lampa
     // =========================================================================
     function KinoHDComponent(object) {
+        var self = this;
         var network = new Lampa.Reguest();
         var scroll = new Lampa.Scroll({ mask: true, over: true });
-        var html = $('<div></div>');
-        var header = $('<div class="kinohd-status" style="padding: 1em 1.5em; opacity: 0.85;"></div>');
-        var list = $('<div class="kinohd-list"></div>');
+        var html = $('<div class="kinohd-root"></div>');
+        var topBar = $(
+            '<div class="kinohd-topbar" style="display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.8em 1.5em;">' +
+                '<div class="kinohd-status" style="opacity: 0.9; font-size: 0.95em; flex: 1;"></div>' +
+                '<div class="selector kinohd-copy-btn" style="padding: 0.5em 1em; border-radius: 0.5em; background: rgba(255,180,0,0.22); white-space: nowrap; font-size: 0.9em;">📋 Лог</div>' +
+            '</div>'
+        );
+        var statusEl = topBar.find('.kinohd-status');
+        var copyBtnEl = topBar.find('.kinohd-copy-btn');
 
         var movie = normalizeMovie(object.movie);
         var state = {
             pending: 0,
             results: [],
             errors: [],
-            logs: []
+            logs: [],
+            selectedSeason: null // null = список сезонов (для сериалов) или фильмы
         };
         var destroyed = false;
 
@@ -391,12 +419,17 @@
             ].concat(state.logs).join('\n');
         }
 
+        copyBtnEl.on('hover:enter click', function (e) {
+            e.stopPropagation();
+            copyText(getFullLog());
+        });
+
         this.create = function () {
             this.activity.loader(true);
 
-            html.append(header);
-            scroll.append(list);
+            html.append(topBar);
             html.append(scroll.render());
+            scroll.minus(topBar);
 
             this.startParsing();
             return this.render();
@@ -408,13 +441,14 @@
             state.results = [];
             state.errors = [];
             state.logs = [];
-            list.empty();
+            state.selectedSeason = null;
+            scroll.clear();
 
             this.updateStatus();
 
             if (!activeSources.length) {
                 this.activity.loader(false);
-                header.text('Нет включённых источников.');
+                statusEl.text('Нет включённых источников.');
                 return;
             }
 
@@ -436,14 +470,14 @@
                     .finally(function () {
                         if (destroyed) return;
                         state.pending--;
-                        this.updateStatus();
-                        this.renderItems();
+                        self.updateStatus();
+                        self.renderItems();
 
                         if (state.pending <= 0) {
-                            this.activity.loader(false);
+                            self.activity.loader(false);
                         }
-                    }.bind(this));
-            }.bind(this));
+                    });
+            });
         };
 
         this.updateStatus = function () {
@@ -452,81 +486,143 @@
                 text += 'парсинг... осталось: ' + state.pending + ', найдено: ' + state.results.length;
             } else {
                 text += 'найдено: ' + state.results.length;
+                if (state.selectedSeason !== null) {
+                    text += ' | Сезон ' + state.selectedSeason;
+                }
                 if (state.errors.length) {
-                    text += ' | Ошибки: ' + state.errors.join('; ');
+                    text += ' | Ошибки: ' + state.errors.length;
                 }
             }
-            header.text(text);
+            statusEl.text(text);
+        };
+
+        this.getSeasonsMap = function () {
+            var map = {};
+            state.results.forEach(function (item) {
+                if (item.season && item.season > 0) {
+                    if (!map[item.season]) map[item.season] = [];
+                    map[item.season].push(item);
+                }
+            });
+            return map;
         };
 
         this.renderItems = function () {
-            list.empty();
-
-            // Кнопка копирования лога всегда доступна сверху при ошибках или внизу
-            var copyBtn = $(
-                '<div class="selector" style="padding: 0.8em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,180,0,0.18);">' +
-                    '<div style="font-size: 1em; font-weight: 600;">📋 Скопировать лог диагностики</div>' +
-                '</div>'
-            );
-            copyBtn.on('hover:enter', function () {
-                copyText(getFullLog());
-            });
-            copyBtn.on('hover:focus', function (e) {
-                scroll.update($(e.target), true);
-            });
+            scroll.clear();
+            scroll.reset();
+            this.updateStatus();
 
             if (!state.results.length && state.pending <= 0) {
-                list.append(copyBtn);
                 var pre = $(
-                    '<pre style="padding: 1em 1.5em; margin: 0.5em 1em; white-space: pre-wrap; word-break: break-all; font-size: 0.8em; opacity: 0.8; background: rgba(0,0,0,0.3); border-radius: 0.5em;"></pre>'
+                    '<pre style="padding: 1em 1.5em; margin: 0.5em 1em; white-space: pre-wrap; word-break: break-all; font-size: 0.8em; opacity: 0.85; background: rgba(0,0,0,0.3); border-radius: 0.5em;"></pre>'
                 );
                 pre.text(getFullLog());
-                list.append(pre);
-                Lampa.Controller.enable('content');
+                scroll.append(pre);
+                this.bindController();
                 return;
             }
 
-            state.results.forEach(function (item) {
+            var seasonsMap = this.getSeasonsMap();
+            var seasonKeys = Object.keys(seasonsMap).map(Number).sort(function (a, b) { return a - b; });
+
+            // Режим папок сезонов (если это сериал и сезон ещё не выбран)
+            if (seasonKeys.length > 0 && state.selectedSeason === null) {
+                seasonKeys.forEach(function (sNum) {
+                    var eps = seasonsMap[sNum];
+                    var sourcesList = [];
+                    eps.forEach(function (e) {
+                        if (sourcesList.indexOf(e.source) === -1) sourcesList.push(e.source);
+                    });
+
+                    var folder = $(
+                        '<div class="selector" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.1);">' +
+                            '<div style="font-size: 1.15em; font-weight: 600;">📁 Сезон ' + sNum + '</div>' +
+                            '<div style="font-size: 0.9em; opacity: 0.75; margin-top: 0.25em;">' +
+                                'Серий: ' + eps.length + ' • ' + sourcesList.join(', ') +
+                            '</div>' +
+                        '</div>'
+                    );
+
+                    folder.on('hover:enter', function () {
+                        state.selectedSeason = sNum;
+                        self.renderItems();
+                    });
+
+                    folder.on('hover:focus', function (e) {
+                        scroll.update($(e.target), true);
+                    });
+
+                    scroll.append(folder);
+                });
+
+                this.bindController();
+                return;
+            }
+
+            // Если выбран конкретный сезон — добавим кнопку «Назад к сезонам»
+            var itemsToShow = state.results;
+            if (state.selectedSeason !== null && seasonsMap[state.selectedSeason]) {
+                itemsToShow = seasonsMap[state.selectedSeason];
+
+                var backFolder = $(
+                    '<div class="selector" style="padding: 0.9em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.15);">' +
+                        '<div style="font-size: 1.05em; font-weight: 600;">⬅️ Все сезоны</div>' +
+                    '</div>'
+                );
+                backFolder.on('hover:enter', function () {
+                    state.selectedSeason = null;
+                    self.renderItems();
+                });
+                backFolder.on('hover:focus', function (e) {
+                    scroll.update($(e.target), true);
+                });
+                scroll.append(backFolder);
+            }
+
+            itemsToShow.forEach(function (item, idx) {
                 var row = $(
                     '<div class="selector" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
-                        '<div style="font-size: 1.15em; font-weight: 600;">' + (item.title || movie.search_title) + '</div>' +
-                        '<div style="font-size: 0.9em; opacity: 0.75; margin-top: 0.3em;">' +
+                        '<div style="font-size: 1.1em; font-weight: 600;">' + (item.title || movie.search_title) + '</div>' +
+                        '<div style="font-size: 0.88em; opacity: 0.75; margin-top: 0.3em;">' +
                             [item.source, item.translation, item.quality].filter(Boolean).join(' • ') +
                         '</div>' +
                     '</div>'
                 );
 
                 row.on('hover:enter', function () {
-                    Lampa.Player.play({
-                        title: item.title || movie.search_title,
-                        url: item.url,
-                        subtitles: item.subtitles || []
-                    });
-                    Lampa.Player.playlist(state.results.map(function (el) {
+                    var playlist = itemsToShow.map(function (el) {
                         return {
                             title: el.title || movie.search_title,
                             url: el.url,
                             subtitles: el.subtitles || []
                         };
-                    }));
+                    });
+                    Lampa.Player.play(playlist[idx]);
+                    Lampa.Player.playlist(playlist);
                 });
 
                 row.on('hover:focus', function (e) {
                     scroll.update($(e.target), true);
                 });
 
-                list.append(row);
+                scroll.append(row);
             });
 
-            list.append(copyBtn);
-            Lampa.Controller.enable('content');
+            this.bindController();
+        };
+
+        this.bindController = function () {
+            Lampa.Controller.collectionSet(scroll.render());
+            var first = scroll.render().find('.selector').first()[0] || false;
+            Lampa.Controller.collectionFocus(first, scroll.render());
+            Lampa.Controller.toggle('content');
         };
 
         this.start = function () {
             Lampa.Controller.add('content', {
                 toggle: function () {
                     Lampa.Controller.collectionSet(scroll.render());
-                    Lampa.Controller.collectionFocus(list.find('.selector').first()[0] || false, scroll.render());
+                    Lampa.Controller.collectionFocus(scroll.render().find('.selector').first()[0] || false, scroll.render());
                 },
                 left: function () {
                     if (Navigator.canmove('left')) Navigator.move('left');
@@ -543,7 +639,12 @@
                     Navigator.move('down');
                 },
                 back: function () {
-                    Lampa.Activity.backward();
+                    if (state.selectedSeason !== null) {
+                        state.selectedSeason = null;
+                        self.renderItems();
+                    } else {
+                        Lampa.Activity.backward();
+                    }
                 }
             });
 
