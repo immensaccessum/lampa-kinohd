@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.2.3';
+    var PLUGIN_VERSION = '0.3.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -121,6 +121,97 @@
     // 2. Конфигурация источников
     // =========================================================================
     var SOURCES = [
+        {
+            id: 'collaps',
+            title: 'Collaps',
+            enabled: true,
+            parse: function (movie, network, log) {
+                return new Promise(function (resolve, reject) {
+                    var embedPath = '';
+                    if (movie.kinopoisk_id) {
+                        embedPath = '/embed/kp/' + movie.kinopoisk_id;
+                    } else if (movie.imdb_id) {
+                        embedPath = '/embed/imdb/' + movie.imdb_id;
+                    } else {
+                        log('Collaps: нет imdb_id и kinopoisk_id');
+                        reject('нет imdb_id/kp_id');
+                        return;
+                    }
+
+                    var url = 'https://api' + Date.now() + '.delivembed.cc' + embedPath;
+                    log('Collaps GET ' + url);
+
+                    network.silent(url, function (html) {
+                        if (typeof html !== 'string' || !html) {
+                            reject('пустой ответ');
+                            return;
+                        }
+
+                        var streams = [];
+
+                        // 1. Сериалы: seasons: [...]
+                        var seasonsMatch = html.match(/seasons:\s*(\[\{[\s\S]*?\}\])\s*\n/);
+                        if (seasonsMatch) {
+                            try {
+                                var seasons = JSON.parse(seasonsMatch[1]);
+                                seasons.sort(function (a, b) { return (a.season || 0) - (b.season || 0); });
+                                seasons.forEach(function (s) {
+                                    if (!Array.isArray(s.episodes)) return;
+                                    s.episodes.forEach(function (ep) {
+                                        if (!ep || !ep.hls) return;
+                                        var audio = ep.audio && Array.isArray(ep.audio.names) ? ep.audio.names.join(', ') : '';
+                                        var subs = Array.isArray(ep.cc) ? ep.cc.map(function (c) {
+                                            return { label: c.name || 'Sub', url: c.url };
+                                        }) : [];
+                                        streams.push({
+                                            title: ep.title || (movie.search_title + ' S' + s.season + 'E' + ep.episode),
+                                            quality: 'HLS',
+                                            translation: audio,
+                                            url: ep.hls,
+                                            subtitles: subs
+                                        });
+                                    });
+                                });
+                            } catch (e) {
+                                log('Collaps seasons parse ERR: ' + e.message);
+                            }
+                        }
+
+                        // 2. Фильмы: source: { hls: "..." }
+                        if (!streams.length) {
+                            var hlsMatch = html.match(/hls:\s*"([^"]+\.m3u8[^"]*)"/);
+                            if (hlsMatch) {
+                                var audioNames = '';
+                                var audioMatch = html.match(/audio:\s*(\{"names":\[[^\]]*\][^}]*\})/);
+                                if (audioMatch) {
+                                    try {
+                                        var audioObj = JSON.parse(audioMatch[1]);
+                                        if (Array.isArray(audioObj.names)) audioNames = audioObj.names.slice(0, 4).join(', ');
+                                    } catch (e) {}
+                                }
+                                streams.push({
+                                    title: movie.search_title,
+                                    quality: 'HLS',
+                                    translation: audioNames || 'Все озвучки (в плеере)',
+                                    url: hlsMatch[1]
+                                });
+                            }
+                        }
+
+                        log('Collaps parsed streams: ' + streams.length);
+                        if (!streams.length) {
+                            reject('потоки не найдены в HTML');
+                            return;
+                        }
+                        resolve(streams);
+                    }, function (err) {
+                        var eStr = formatErr(err);
+                        log('Collaps ERR: ' + eStr);
+                        reject(eStr);
+                    }, false, { dataType: 'text' });
+                });
+            }
+        },
         {
             id: 'filmix',
             title: 'Filmix',
