@@ -6,80 +6,155 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.1.0';
+    var PLUGIN_VERSION = '0.2.0';
+
+    var FILMIX_API = 'http://filmixapp.cyou/api/v2';
+    var FILMIX_DEV_PARAMS =
+        'user_dev_apk=2.0.1&user_dev_id=1234567890abcdef&user_dev_name=Android&user_dev_os=14&user_dev_token=&user_dev_vendor=Google';
 
     // =========================================================================
-    // 1. Конфигурация источников (по аналогии с com.kinohd.global.services.*)
+    // 1. Вспомогательные функции для Filmix
+    // =========================================================================
+    function expandFilmixLink(rawLink) {
+        if (!rawLink) return [];
+        var match = rawLink.match(/\[([^\]]+)\]/);
+        if (!match) {
+            return [{ quality: 'auto', url: rawLink }];
+        }
+        var qualities = match[1]
+            .split(',')
+            .map(function (q) { return q.trim(); })
+            .filter(Boolean);
+
+        if (!qualities.length) {
+            return [{ quality: 'auto', url: rawLink.replace(/\[[^\]]+\]/, '') }];
+        }
+
+        // От большего качества к меньшему
+        qualities.sort(function (a, b) { return parseInt(b, 10) - parseInt(a, 10); });
+
+        return qualities.map(function (q) {
+            return {
+                quality: q + 'p',
+                url: rawLink.replace(/\[[^\]]+\]/, q)
+            };
+        });
+    }
+
+    function pickBestFilmixMatch(items, movie) {
+        if (!Array.isArray(items) || !items.length) return null;
+
+        var targetYear = movie.year ? parseInt(movie.year, 10) : 0;
+        var targetOrig = (movie.original_title || '').toLowerCase().trim();
+        var targetTitle = (movie.search_title || '').toLowerCase().trim();
+
+        var scored = items.map(function (item) {
+            var score = 0;
+            var itemOrig = (item.original_title || '').toLowerCase().trim();
+            var itemTitle = (item.title || '').toLowerCase().trim();
+
+            if (targetOrig && itemOrig && itemOrig === targetOrig) score += 50;
+            if (targetTitle && itemTitle && itemTitle === targetTitle) score += 40;
+            if (targetYear && item.year && Math.abs(parseInt(item.year, 10) - targetYear) <= 1) score += 20;
+            if (movie.is_serial && item.serial_stats) score += 15;
+            if (!movie.is_serial && !item.serial_stats) score += 10;
+
+            return { item: item, score: score };
+        });
+
+        scored.sort(function (a, b) { return b.score - a.score; });
+        return scored[0].item;
+    }
+
+    // =========================================================================
+    // 2. Конфигурация источников (по аналогии с com.kinohd.global.services.*)
     // =========================================================================
     var SOURCES = [
         {
             id: 'filmix',
             title: 'Filmix',
             enabled: true,
-            baseUrl: 'https://filmix.biz',
-            /**
-             * Парсер источника.
-             * Должен вернуть Promise<Array<StreamItem>>
-             * StreamItem = { title, quality, translation, url, season?, episode?, subtitles? }
-             */
             parse: function (movie, network) {
                 return new Promise(function (resolve, reject) {
-                    var query = encodeURIComponent(movie.search_title);
-                    var url = this.baseUrl + '/api/v2/search?story=' + query;
+                    var query = encodeURIComponent(movie.search_title || movie.original_title);
+                    var searchUrl = FILMIX_API + '/search?story=' + query + '&' + FILMIX_DEV_PARAMS;
 
-                    network.silent(url, function (data) {
-                        // TODO: разобрать JSON-ответ Filmix и вернуть массив потоков
-                        // Пример формата элемента:
-                        // { title: movie.search_title, quality: '1080p', translation: 'Дубляж', url: 'https://...' }
-                        resolve([]);
+                    network.silent(searchUrl, function (searchRes) {
+                        var list = Array.isArray(searchRes) ? searchRes : [];
+                        var best = pickBestFilmixMatch(list, movie);
+                        if (!best || !best.id) {
+                            resolve([]);
+                            return;
+                        }
+
+                        var postUrl = FILMIX_API + '/post/' + best.id + '?' + FILMIX_DEV_PARAMS;
+                        network.silent(postUrl, function (post) {
+                            var streams = [];
+                            var pl = post && post.player_links ? post.player_links : {};
+
+                            // Фильмы
+                            if (Array.isArray(pl.movie) && pl.movie.length) {
+                                pl.movie.forEach(function (entry) {
+                                    var variants = expandFilmixLink(entry.link);
+                                    variants.forEach(function (v) {
+                                        streams.push({
+                                            title: best.title || movie.search_title,
+                                            quality: v.quality,
+                                            translation: entry.translation || 'Оригинал',
+                                            url: v.url
+                                        });
+                                    });
+                                });
+                            }
+
+                            // Сериалы
+                            if (pl.playlist && typeof pl.playlist === 'object' && !Array.isArray(pl.playlist)) {
+                                Object.keys(pl.playlist).forEach(function (seasonKey) {
+                                    var translations = pl.playlist[seasonKey];
+                                    if (!translations || typeof translations !== 'object') return;
+
+                                    Object.keys(translations).forEach(function (trName) {
+                                        var episodes = translations[trName];
+                                        if (!episodes || typeof episodes !== 'object') return;
+
+                                        Object.keys(episodes).forEach(function (epKey) {
+                                            var ep = episodes[epKey];
+                                            if (!ep || !ep.link) return;
+
+                                            var quals = Array.isArray(ep.qualities) && ep.qualities.length
+                                                ? ep.qualities.slice().sort(function (a, b) { return b - a; })
+                                                : ['auto'];
+
+                                            var topQ = quals[0];
+                                            var url = ep.link.indexOf('%s') !== -1
+                                                ? ep.link.replace('%s', String(topQ))
+                                                : ep.link;
+
+                                            streams.push({
+                                                title: (best.title || movie.search_title) + ' — S' + seasonKey + 'E' + epKey,
+                                                quality: topQ === 'auto' ? 'auto' : topQ + 'p',
+                                                translation: trName,
+                                                url: url
+                                            });
+                                        });
+                                    });
+                                });
+                            }
+
+                            resolve(streams);
+                        }, function (err) {
+                            reject(err || 'Filmix post: ошибка запроса');
+                        });
                     }, function (err) {
-                        reject(err || 'Filmix: ошибка запроса');
+                        reject(err || 'Filmix search: ошибка запроса');
                     });
-                }.bind(this));
-            }
-        },
-        {
-            id: 'rezka',
-            title: 'HDRezka',
-            enabled: true,
-            baseUrl: 'https://hdrezka.ag',
-            parse: function (movie, network) {
-                return new Promise(function (resolve, reject) {
-                    var query = encodeURIComponent(movie.search_title);
-                    var url = this.baseUrl + '/search/?do=search&subaction=search&q=' + query;
-
-                    network.silent(url, function (html) {
-                        // TODO: найти карточку в HTML, достать data-id и запросить ajax/get_cdn_series
-                        resolve([]);
-                    }, function (err) {
-                        reject(err || 'HDRezka: ошибка запроса');
-                    }, false, { dataType: 'text' });
-                }.bind(this));
-            }
-        },
-        {
-            id: 'kinobase',
-            title: 'Kinobase',
-            enabled: true,
-            baseUrl: 'https://kinobase.org',
-            parse: function (movie, network) {
-                return new Promise(function (resolve, reject) {
-                    var query = encodeURIComponent(movie.search_title);
-                    var url = this.baseUrl + '/search?query=' + query;
-
-                    network.silent(url, function (html) {
-                        // TODO: разобрать HTML и извлечь ссылки на потоки
-                        resolve([]);
-                    }, function (err) {
-                        reject(err || 'Kinobase: ошибка запроса');
-                    }, false, { dataType: 'text' });
-                }.bind(this));
+                });
             }
         }
     ];
 
     // =========================================================================
-    // 2. Вспомогательная нормализация данных карточки фильма
+    // 3. Вспомогательная нормализация данных карточки фильма
     // =========================================================================
     function normalizeMovie(raw) {
         var movie = raw || {};
@@ -100,7 +175,7 @@
     }
 
     // =========================================================================
-    // 3. Компонент экрана парсинга и выбора источников в Lampa
+    // 4. Компонент экрана парсинга и выбора источников в Lampa
     // =========================================================================
     function KinoHDComponent(object) {
         var network = new Lampa.Reguest();
@@ -178,7 +253,7 @@
             } else {
                 text += 'готово. Найдено потоков: ' + state.results.length;
                 if (state.errors.length) {
-                    text += ' | Ошибок: ' + state.errors.length;
+                    text += ' | Ошибки: ' + state.errors.join('; ');
                 }
             }
             header.text(text);
@@ -188,7 +263,10 @@
             list.empty();
 
             if (!state.results.length && state.pending <= 0) {
-                var empty = $('<div style="padding: 1.5em; opacity: 0.7;">Источники не вернули видео. Проверьте парсеры в SOURCES.</div>');
+                var msg = state.errors.length
+                    ? 'Ошибки источников: ' + state.errors.join(' | ')
+                    : 'Ничего не найдено по запросу «' + movie.search_title + '».';
+                var empty = $('<div style="padding: 1.5em; opacity: 0.7;">' + msg + '</div>');
                 list.append(empty);
                 return;
             }
@@ -272,7 +350,7 @@
     }
 
     // =========================================================================
-    // 4. Кнопка внутри карточки фильма + регистрация плагина
+    // 5. Кнопка внутри карточки фильма + регистрация плагина
     // =========================================================================
     function addButtonToCard(e) {
         if (e.type !== 'complite') return;
