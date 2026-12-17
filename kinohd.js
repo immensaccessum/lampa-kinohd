@@ -1,12 +1,12 @@
 (function () {
     'use strict';
 
-    if (window.plugin_kinohd_ready) return;
-    window.plugin_kinohd_ready = true;
+    if (window.plugin_kino_ready) return;
+    window.plugin_kino_ready = true;
 
-    var PLUGIN_ID = 'kinohd_online';
-    var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.9.1';
+    var PLUGIN_ID = 'kino_online';
+    var PLUGIN_NAME = 'Кино';
+    var PLUGIN_VERSION = '0.9.2';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -753,21 +753,21 @@
     }
 
     // =========================================================================
-    // 4. Компонент экрана: Источники -> Сезоны -> Серии / Потоки (как в Кино HD)
+    // 4. Компонент экрана: Источники -> Сезоны -> Серии / Потоки
     // =========================================================================
-    function KinoHDComponent(object) {
+    function KinoComponent(object) {
         var self = this;
         var network = new Lampa.Reguest();
         var scroll = new Lampa.Scroll({ mask: true, over: true });
-        var html = $('<div class="kinohd-root"></div>');
+        var html = $('<div class="kino-root"></div>');
         var topBar = $(
-            '<div class="kinohd-topbar" style="display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.8em 1.5em;">' +
-                '<div class="kinohd-status" style="opacity: 0.9; font-size: 0.95em; flex: 1;"></div>' +
-                '<div class="selector kinohd-copy-btn" style="padding: 0.5em 1em; border-radius: 0.5em; background: rgba(255,180,0,0.22); white-space: nowrap; font-size: 0.9em;">📋 Лог</div>' +
+            '<div class="kino-topbar" style="display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.8em 1.5em;">' +
+                '<div class="kino-status" style="opacity: 0.9; font-size: 0.95em; flex: 1;"></div>' +
+                '<div class="selector kino-copy-btn" style="padding: 0.5em 1em; border-radius: 0.5em; background: rgba(255,180,0,0.22); white-space: nowrap; font-size: 0.9em;">📋 Лог</div>' +
             '</div>'
         );
-        var statusEl = topBar.find('.kinohd-status');
-        var copyBtnEl = topBar.find('.kinohd-copy-btn');
+        var statusEl = topBar.find('.kino-status');
+        var copyBtnEl = topBar.find('.kino-copy-btn');
 
         var movie = normalizeMovie(object.movie);
         var state = {
@@ -791,7 +791,7 @@
                 totalItems += state.sourceState[id].items.length;
             });
             return [
-                'KinoHD v' + PLUGIN_VERSION,
+                'Kino v' + PLUGIN_VERSION,
                 'Movie: title="' + movie.search_title + '" orig="' + movie.original_title + '" year=' + movie.year + ' serial=' + movie.is_serial + ' id=' + movie.id,
                 'Total items: ' + totalItems,
                 '--- LOG ---'
@@ -904,7 +904,7 @@
             scroll.reset();
             this.updateStatus();
 
-            // Уровень 1: Список источников (как в Кино HD)
+            // Уровень 1: Список источников
             if (state.selectedSourceId === null) {
                 state.sourceOrder.forEach(function (id) {
                     var st = state.sourceState[id];
@@ -1156,10 +1156,10 @@
         if (e.type !== 'complite') return;
 
         var container = e.object.activity.render().find('.full-start-new__buttons, .full-start__buttons').first();
-        if (!container.length || container.find('.button--kinohd').length) return;
+        if (!container.length || container.find('.button--kino').length) return;
 
         var btn = $(
-            '<div class="full-start__button selector button--kinohd">' +
+            '<div class="full-start__button selector button--kino">' +
                 '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">' +
                     '<path d="M8 5v14l11-7z"/>' +
                 '</svg>' +
@@ -1181,7 +1181,7 @@
     }
 
     function init() {
-        Lampa.Component.add(PLUGIN_ID, KinoHDComponent);
+        Lampa.Component.add(PLUGIN_ID, KinoComponent);
         Lampa.Listener.follow('full', addButtonToCard);
 
         if (Lampa.Manifest && Lampa.Manifest.plugins) {
@@ -1189,7 +1189,7 @@
                 type: 'video',
                 version: PLUGIN_VERSION,
                 name: PLUGIN_NAME,
-                description: 'Клиентский парсер видео-источников по логике Кино HD',
+                description: 'Гибридный плагин онлайн-источников для Lampa',
                 component: PLUGIN_ID
             });
         }
