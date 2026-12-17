@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '0.9.7';
+    var PLUGIN_VERSION = '0.9.8';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -834,9 +834,47 @@
             return this.render();
         };
 
+        this.runSingleSource = function (source) {
+            var st = state.sourceState[source.id];
+            if (!st) return;
+            st.status = 'loading';
+            st.items = [];
+            st.error = '';
+            state.pending++;
+            if (state.selectedSourceId === null) self.renderView();
+
+            var timeoutPromise = new Promise(function (_, rej) {
+                setTimeout(function () { rej('таймаут (25с)'); }, 25000);
+            });
+            Promise.race([source.parse(movie, network, addLog), timeoutPromise])
+                .then(function (items) {
+                    if (destroyed) return;
+                    st.status = items && items.length ? 'ok' : 'error';
+                    st.items = Array.isArray(items) ? items : [];
+                    if (!st.items.length) st.error = '0 потоков';
+                })
+                .catch(function (err) {
+                    if (destroyed) return;
+                    st.status = 'error';
+                    st.error = err && err.message ? err.message : String(err);
+                })
+                .finally(function () {
+                    if (destroyed) return;
+                    state.pending = Math.max(0, state.pending - 1);
+                    if (state.selectedSourceId === null) {
+                        self.renderView();
+                    } else {
+                        self.updateStatus();
+                    }
+                    if (state.pending <= 0) {
+                        self.activity.loader(false);
+                    }
+                });
+        };
+
         this.startParsing = function () {
             var activeSources = SOURCES.filter(function (s) { return s.enabled; });
-            state.pending = activeSources.length;
+            state.pending = 0;
             state.sourceOrder = [];
             state.sourceState = {};
             state.logs = [];
@@ -862,36 +900,7 @@
             }
 
             activeSources.forEach(function (source) {
-                var timeoutPromise = new Promise(function (_, rej) {
-                    setTimeout(function () { rej('таймаут (10с)'); }, 10000);
-                });
-                Promise.race([source.parse(movie, network, addLog), timeoutPromise])
-                    .then(function (items) {
-                        if (destroyed) return;
-                        var st = state.sourceState[source.id];
-                        st.status = items && items.length ? 'ok' : 'error';
-                        st.items = Array.isArray(items) ? items : [];
-                        if (!st.items.length) st.error = '0 потоков';
-                    })
-                    .catch(function (err) {
-                        if (destroyed) return;
-                        var st = state.sourceState[source.id];
-                        st.status = 'error';
-                        st.error = err && err.message ? err.message : String(err);
-                    })
-                    .finally(function () {
-                        if (destroyed) return;
-                        state.pending--;
-                        // Обновляем экран источников в реальном времени, если мы на уровне источников
-                        if (state.selectedSourceId === null) {
-                            self.renderView();
-                        } else {
-                            self.updateStatus();
-                        }
-                        if (state.pending <= 0) {
-                            self.activity.loader(false);
-                        }
-                    });
+                self.runSingleSource(source);
             });
         };
 
@@ -947,7 +956,7 @@
                             ? 'Сезонов: ' + sKeys.length + ' • Серий: ' + st.items.length
                             : 'Найдено потоков: ' + st.items.length;
                     } else {
-                        sub = humanizeError(st.error);
+                        sub = humanizeError(st.error) + ' • ОК — повторить';
                     }
 
                     var bg = st.status === 'ok' ? 'rgba(60,180,90,0.2)' : 'rgba(255,255,255,0.07)';
@@ -963,6 +972,12 @@
                             state.selectedSourceId = id;
                             state.selectedSeason = null;
                             self.renderView();
+                        } else if (st.status === 'error') {
+                            var srcObj = SOURCES.find(function (s) { return s.id === id; });
+                            if (srcObj) {
+                                addLog('RETRY: ' + srcObj.title);
+                                self.runSingleSource(srcObj);
+                            }
                         } else if (Lampa.Noty) {
                             Lampa.Noty.show(st.title + ': ' + sub);
                         }
