@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.5.0';
+    var PLUGIN_VERSION = '0.6.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -150,7 +150,7 @@
                     var url = 'https://api' + Date.now() + '.delivembed.cc' + embedPath;
                     log('Collaps GET ' + url);
 
-                    network.silent(url, function (html) {
+                    network.native(url, function (html) {
                         if (typeof html !== 'string' || !html) {
                             reject('пустой ответ');
                             return;
@@ -228,6 +228,112 @@
             }
         },
         {
+            id: 'hdrezka',
+            title: 'HDRezka',
+            enabled: true,
+            parse: function (movie, network, log) {
+                function decodeRezkaStreams(raw) {
+                    if (!raw) return '';
+                    var str = String(raw);
+                    if (str.indexOf('#h') === 0) {
+                        var trash = ['$$!!@$$@^!@#$$@', '@@@@@!##!^^^', '####^!!##!@@', '^^^!@##!!##', '$$#!!@#!@##'];
+                        var s = str.slice(2);
+                        for (var i = 0; i < 2; i++) {
+                            s = s.replace(/\/\/_\/\//g, '');
+                            trash.forEach(function (t) {
+                                try {
+                                    var b = btoa(t);
+                                    s = s.split(b).join('');
+                                } catch (e) {}
+                            });
+                        }
+                        try {
+                            str = atob(s);
+                        } catch (e) {
+                            return '';
+                        }
+                    }
+                    return str;
+                }
+
+                function parseRezkaQualityString(decoded, baseTitle, translation, season, episode) {
+                    var out = [];
+                    if (!decoded) return out;
+                    var parts = decoded.split(',');
+                    parts.forEach(function (part) {
+                        var m = part.match(/\[([^\]]+)\](.*)/);
+                        if (!m) return;
+                        var q = m[1].trim();
+                        var urls = m[2].split(' or ').map(function (u) { return u.trim(); }).filter(Boolean);
+                        // Предпочитаем .mp4 или .m3u8
+                        var bestUrl = urls.find(function (u) { return u.indexOf('.mp4') !== -1; }) || urls[0];
+                        if (bestUrl) {
+                            out.push({
+                                title: baseTitle,
+                                season: season || 0,
+                                episode: episode || 0,
+                                quality: q,
+                                translation: translation || 'HDRezka',
+                                url: bestUrl
+                            });
+                        }
+                    });
+                    return out.reverse();
+                }
+
+                return new Promise(function (resolve, reject) {
+                    var q = encodeURIComponent(movie.search_title || movie.original_title);
+                    var searchUrl = 'https://hdrezka.me/search/?do=search&subaction=search&q=' + q;
+                    log('HDRezka GET ' + searchUrl);
+
+                    network.native(searchUrl, function (html) {
+                        if (typeof html !== 'string' || !html) {
+                            reject('пустой ответ');
+                            return;
+                        }
+                        var m = html.match(/https:\/\/hdrezka\.me\/(?:films|series|cartoons|animation)\/[^"'<>]+\.html/);
+                        if (!m) {
+                            log('HDRezka: карточка не найдена в поиске');
+                            reject('не найдено');
+                            return;
+                        }
+                        var pageUrl = m[0];
+                        log('HDRezka GET ' + pageUrl);
+
+                        network.native(pageUrl, function (pageHtml) {
+                            if (typeof pageHtml !== 'string' || !pageHtml) {
+                                reject('пустая страница');
+                                return;
+                            }
+                            var streamsMatch = pageHtml.match(/"streams"\s*:\s*"([^"]+)"/);
+                            if (!streamsMatch) {
+                                log('HDRezka: streams не найдены на странице');
+                                reject('потоки скрыты/нужен ajax');
+                                return;
+                            }
+                            var rawStreams = streamsMatch[1].replace(/\\\//g, '/');
+                            var decoded = decodeRezkaStreams(rawStreams);
+                            var items = parseRezkaQualityString(decoded, movie.search_title, 'HDRezka', 0, 0);
+                            log('HDRezka parsed streams: ' + items.length);
+                            if (!items.length) {
+                                reject('не удалось декодировать потоки');
+                                return;
+                            }
+                            resolve(items);
+                        }, function (err) {
+                            var eStr = formatErr(err);
+                            log('HDRezka page ERR: ' + eStr);
+                            reject(eStr);
+                        }, false, { dataType: 'text' });
+                    }, function (err) {
+                        var eStr = formatErr(err);
+                        log('HDRezka search ERR: ' + eStr);
+                        reject(eStr);
+                    }, false, { dataType: 'text' });
+                });
+            }
+        },
+        {
             id: 'filmix',
             title: 'Filmix',
             enabled: true,
@@ -249,7 +355,7 @@
                         var searchUrl = FILMIX_API + '/search?story=' + query + '&' + FILMIX_DEV_PARAMS;
                         log('Filmix GET ' + searchUrl);
 
-                        network.silent(searchUrl, function (rawSearch) {
+                        network.native(searchUrl, function (rawSearch) {
                             var searchRes = safeJson(rawSearch);
                             var list = Array.isArray(searchRes) ? searchRes : [];
                             log('Filmix search OK: type=' + typeof rawSearch + ', count=' + list.length);
@@ -268,7 +374,7 @@
                             log('Filmix match: #' + best.id + ' "' + (best.title || '') + '" (' + (best.year || '') + ')');
                             log('Filmix GET ' + postUrl);
 
-                            network.silent(postUrl, function (rawPost) {
+                            network.native(postUrl, function (rawPost) {
                                 var post = safeJson(rawPost);
                                 var streams = [];
                                 var pl = post && post.player_links ? post.player_links : {};
