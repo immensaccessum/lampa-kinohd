@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '0.9.8';
+    var PLUGIN_VERSION = '1.0.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -507,12 +507,11 @@
                 var rchOrigin = nwsUrl.replace(/^ws(s?):\/\/([^\/?#]+).*/, 'http$1://$2');
 
                 client.on('RchClient', function (rchId, reqUrl, reqData, reqHeaders, returnHeaders) {
-                    function postBack(body) {
-                        var payload = (body && typeof body === 'object') ? JSON.stringify(body) : String(body || '');
+                    function sendRaw(uri, data) {
                         $.ajax({
-                            url: rchOrigin + '/rch/result?id=' + encodeURIComponent(rchId),
+                            url: rchOrigin + '/rch/' + uri + '?id=' + encodeURIComponent(rchId),
                             type: 'POST',
-                            data: payload,
+                            data: data,
                             async: true,
                             cache: false,
                             contentType: false,
@@ -521,6 +520,36 @@
                                 try { client.invoke('RchResult', rchId, ''); } catch (e) {}
                             }
                         });
+                    }
+
+                    function postBack(body) {
+                        var payload = (body && typeof body === 'object') ? JSON.stringify(body) : String(body || '');
+                        if (typeof CompressionStream !== 'undefined' && typeof ReadableStream !== 'undefined' && payload.length > 2000) {
+                            try {
+                                var cs = new CompressionStream('gzip');
+                                var encoder = new TextEncoder();
+                                var readable = new ReadableStream({
+                                    start: function (controller) {
+                                        controller.enqueue(encoder.encode(payload));
+                                        controller.close();
+                                    }
+                                });
+                                new Response(readable.pipeThrough(cs)).arrayBuffer()
+                                    .then(function (buf) {
+                                        var arr = new Uint8Array(buf);
+                                        if (arr.length < payload.length) {
+                                            sendRaw('gzresult', new Blob([arr], { type: 'application/octet-stream' }));
+                                        } else {
+                                            sendRaw('result', payload);
+                                        }
+                                    })
+                                    .catch(function () {
+                                        sendRaw('result', payload);
+                                    });
+                                return;
+                            } catch (e) {}
+                        }
+                        sendRaw('result', payload);
                     }
 
                     if (reqUrl === 'ping') {
@@ -741,14 +770,23 @@
         };
     }
 
+    // Источники через wtch.ch (РФ, без RCH, без VPN)
+    SOURCES.push(
+        createLampacSource('wtch_filmixrezka', 'FilmixRezka', 'http://wtch.ch/lite/filmixrezka', 0),
+        createLampacSource('wtch_vkmovie', 'VK Видео', 'http://wtch.ch/lite/vkmovie', 150),
+        createLampacSource('wtch_rutube', 'Rutube', 'http://wtch.ch/lite/rutubemovie', 300)
+    );
+
     // Гибридные источники через Z01 (со ступенчатой задержкой против 503)
     SOURCES.push(
         createLampacSource('z01_lift', 'Lift (Z01)', 'http://ru.z01.online/lite/lift', 0),
-        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 250),
-        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 550),
-        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 850),
-        createLampacSource('z01_vibix', 'Vibix (Z01)', 'http://ru.z01.online/lite/vibix', 1150),
-        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi', 1450)
+        createLampacSource('z01_cdnvideohub', 'CDNVideoHub (Z01)', 'http://ru.z01.online/lite/cdnvideohub', 250),
+        createLampacSource('z01_videodb', 'VideoDB (Z01)', 'http://ru.z01.online/lite/videodb', 500),
+        createLampacSource('z01_remux', 'Remux 4K (Z01)', 'http://ru.z01.online/lite/remux', 750),
+        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 1000),
+        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 1250),
+        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 1500),
+        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi', 1750)
     );
 
     // =========================================================================
@@ -899,9 +937,43 @@
                 return;
             }
 
-            activeSources.forEach(function (source) {
-                self.runSingleSource(source);
-            });
+            function launchAll() {
+                if (destroyed) return;
+                activeSources.forEach(function (source) {
+                    self.runSingleSource(source);
+                });
+            }
+
+            // Подтягиваем kinopoisk_id / imdb_id через /externalids (таймаут 2.5с)
+            if ((!movie.kinopoisk_id || !movie.imdb_id) && (movie.id || movie.imdb_id)) {
+                var extParams = [
+                    'id=' + encodeURIComponent(movie.id || ''),
+                    'imdb_id=' + encodeURIComponent(movie.imdb_id || ''),
+                    'serial=' + (movie.is_serial ? '1' : '0')
+                ].join('&');
+                var extUrl = 'http://wtch.ch/externalids?' + extParams;
+                var extDone = false;
+                var finishExt = function () {
+                    if (extDone) return;
+                    extDone = true;
+                    launchAll();
+                };
+                setTimeout(finishExt, 2500);
+                addLog('ExternalIDs GET ' + extUrl);
+                network.native(extUrl, function (raw) {
+                    var res = safeJson(raw);
+                    if (res && typeof res === 'object') {
+                        if (!movie.kinopoisk_id && res.kinopoisk_id) movie.kinopoisk_id = String(res.kinopoisk_id);
+                        if (!movie.imdb_id && res.imdb_id) movie.imdb_id = String(res.imdb_id);
+                        addLog('ExternalIDs OK: kp=' + movie.kinopoisk_id + ', imdb=' + movie.imdb_id);
+                    }
+                    finishExt();
+                }, function () {
+                    finishExt();
+                });
+            } else {
+                launchAll();
+            }
         };
 
         this.updateStatus = function () {
