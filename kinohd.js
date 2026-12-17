@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.2.2';
+    var PLUGIN_VERSION = '0.2.3';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -21,6 +21,47 @@
             }
         }
         return data;
+    }
+
+    function formatErr(err) {
+        if (!err) return 'unknown';
+        if (typeof err === 'string') return err;
+        var parts = [];
+        if (err.status !== undefined) parts.push('status=' + err.status);
+        if (err.statusText) parts.push('statusText=' + err.statusText);
+        if (err.readyState !== undefined) parts.push('readyState=' + err.readyState);
+        if (err.responseText) parts.push('body=' + String(err.responseText).slice(0, 200));
+        if (err.message) parts.push('msg=' + err.message);
+        return parts.length ? parts.join(', ') : String(err);
+    }
+
+    function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+                if (Lampa.Noty) Lampa.Noty.show('Лог скопирован в буфер');
+            }).catch(function () {
+                fallbackCopy(text);
+            });
+        } else {
+            fallbackCopy(text);
+        }
+    }
+
+    function fallbackCopy(text) {
+        try {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (Lampa.Noty) Lampa.Noty.show('Лог скопирован в буфер');
+        } catch (e) {
+            if (Lampa.Noty) Lampa.Noty.show('Не удалось скопировать: ' + e.message);
+        }
     }
 
     // =========================================================================
@@ -41,7 +82,6 @@
             return [{ quality: 'auto', url: rawLink.replace(/\[[^\]]+\]/, '') }];
         }
 
-        // От большего качества к меньшему
         qualities.sort(function (a, b) { return parseInt(b, 10) - parseInt(a, 10); });
 
         return qualities.map(function (q) {
@@ -78,14 +118,14 @@
     }
 
     // =========================================================================
-    // 2. Конфигурация источников (по аналогии с com.kinohd.global.services.*)
+    // 2. Конфигурация источников
     // =========================================================================
     var SOURCES = [
         {
             id: 'filmix',
             title: 'Filmix',
             enabled: true,
-            parse: function (movie, network) {
+            parse: function (movie, network, log) {
                 return new Promise(function (resolve, reject) {
                     var queries = [];
                     if (movie.original_title) queries.push(movie.original_title);
@@ -93,6 +133,7 @@
                         queries.push(movie.search_title);
                     }
                     if (!queries.length) {
+                        log('Filmix: пустое название');
                         reject('Пустое название фильма');
                         return;
                     }
@@ -100,10 +141,12 @@
                     function runSearch(idx) {
                         var query = encodeURIComponent(queries[idx]);
                         var searchUrl = FILMIX_API + '/search?story=' + query + '&' + FILMIX_DEV_PARAMS;
+                        log('Filmix GET ' + searchUrl);
 
                         network.silent(searchUrl, function (rawSearch) {
                             var searchRes = safeJson(rawSearch);
                             var list = Array.isArray(searchRes) ? searchRes : [];
+                            log('Filmix search OK: type=' + typeof rawSearch + ', count=' + list.length);
                             var best = pickBestFilmixMatch(list, movie);
 
                             if (!best || !best.id) {
@@ -111,15 +154,20 @@
                                     runSearch(idx + 1);
                                     return;
                                 }
-                                reject('Поиск пуст (тип: ' + typeof rawSearch + ', len: ' + list.length + ')');
+                                reject('Поиск пуст (count=' + list.length + ')');
                                 return;
                             }
 
                             var postUrl = FILMIX_API + '/post/' + best.id + '?' + FILMIX_DEV_PARAMS;
+                            log('Filmix match: #' + best.id + ' "' + (best.title || '') + '" (' + (best.year || '') + ')');
+                            log('Filmix GET ' + postUrl);
+
                             network.silent(postUrl, function (rawPost) {
                                 var post = safeJson(rawPost);
                                 var streams = [];
                                 var pl = post && post.player_links ? post.player_links : {};
+                                log('Filmix post OK: movie=' + (Array.isArray(pl.movie) ? pl.movie.length : 0) +
+                                    ', playlist=' + (pl.playlist && typeof pl.playlist === 'object' ? Object.keys(pl.playlist).length : 0));
 
                                 // Фильмы
                                 if (Array.isArray(pl.movie) && pl.movie.length) {
@@ -172,20 +220,24 @@
                                 }
 
                                 if (!streams.length) {
-                                    reject('Пост #' + best.id + ' (' + (best.title || '') + ') без ссылок');
+                                    reject('Пост #' + best.id + ' без ссылок');
                                     return;
                                 }
 
                                 resolve(streams);
                             }, function (err) {
-                                reject('post #' + best.id + ': ' + (err && err.status ? 'HTTP ' + err.status : String(err)));
+                                var eStr = formatErr(err);
+                                log('Filmix post ERR: ' + eStr);
+                                reject('post #' + best.id + ': ' + eStr);
                             });
                         }, function (err) {
+                            var eStr = formatErr(err);
+                            log('Filmix search ERR: ' + eStr);
                             if (idx + 1 < queries.length) {
                                 runSearch(idx + 1);
                                 return;
                             }
-                            reject('search: ' + (err && err.status ? 'HTTP ' + err.status : String(err)));
+                            reject('search: ' + eStr);
                         });
                     }
 
@@ -196,7 +248,7 @@
     ];
 
     // =========================================================================
-    // 3. Вспомогательная нормализация данных карточки фильма
+    // 3. Нормализация данных карточки фильма
     // =========================================================================
     function normalizeMovie(raw) {
         var movie = raw || {};
@@ -230,9 +282,23 @@
         var state = {
             pending: 0,
             results: [],
-            errors: []
+            errors: [],
+            logs: []
         };
         var destroyed = false;
+
+        function addLog(line) {
+            state.logs.push(line);
+        }
+
+        function getFullLog() {
+            return [
+                'KinoHD v' + PLUGIN_VERSION,
+                'Movie: title="' + movie.search_title + '" orig="' + movie.original_title + '" year=' + movie.year + ' serial=' + movie.is_serial + ' id=' + movie.id,
+                'Results: ' + state.results.length + ', Errors: ' + state.errors.length,
+                '--- LOG ---'
+            ].concat(state.logs).join('\n');
+        }
 
         this.create = function () {
             this.activity.loader(true);
@@ -250,6 +316,7 @@
             state.pending = activeSources.length;
             state.results = [];
             state.errors = [];
+            state.logs = [];
             list.empty();
 
             this.updateStatus();
@@ -261,7 +328,7 @@
             }
 
             activeSources.forEach(function (source) {
-                source.parse(movie, network)
+                source.parse(movie, network, addLog)
                     .then(function (items) {
                         if (destroyed) return;
                         if (Array.isArray(items) && items.length) {
@@ -289,11 +356,11 @@
         };
 
         this.updateStatus = function () {
-            var text = movie.search_title + (movie.year ? ' (' + movie.year + ')' : '') + ' — ';
+            var text = 'v' + PLUGIN_VERSION + ' | ' + movie.search_title + (movie.year ? ' (' + movie.year + ')' : '') + ' — ';
             if (state.pending > 0) {
-                text += 'парсинг источников... осталось: ' + state.pending + ', найдено: ' + state.results.length;
+                text += 'парсинг... осталось: ' + state.pending + ', найдено: ' + state.results.length;
             } else {
-                text += 'готово. Найдено потоков: ' + state.results.length;
+                text += 'найдено: ' + state.results.length;
                 if (state.errors.length) {
                     text += ' | Ошибки: ' + state.errors.join('; ');
                 }
@@ -304,12 +371,27 @@
         this.renderItems = function () {
             list.empty();
 
+            // Кнопка копирования лога всегда доступна сверху при ошибках или внизу
+            var copyBtn = $(
+                '<div class="selector" style="padding: 0.8em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,180,0,0.18);">' +
+                    '<div style="font-size: 1em; font-weight: 600;">📋 Скопировать лог диагностики</div>' +
+                '</div>'
+            );
+            copyBtn.on('hover:enter', function () {
+                copyText(getFullLog());
+            });
+            copyBtn.on('hover:focus', function (e) {
+                scroll.update($(e.target), true);
+            });
+
             if (!state.results.length && state.pending <= 0) {
-                var msg = state.errors.length
-                    ? 'Ошибки источников: ' + state.errors.join(' | ')
-                    : 'Ничего не найдено по запросу «' + movie.search_title + '».';
-                var empty = $('<div style="padding: 1.5em; opacity: 0.7;">' + msg + '</div>');
-                list.append(empty);
+                list.append(copyBtn);
+                var pre = $(
+                    '<pre style="padding: 1em 1.5em; margin: 0.5em 1em; white-space: pre-wrap; word-break: break-all; font-size: 0.8em; opacity: 0.8; background: rgba(0,0,0,0.3); border-radius: 0.5em;"></pre>'
+                );
+                pre.text(getFullLog());
+                list.append(pre);
+                Lampa.Controller.enable('content');
                 return;
             }
 
@@ -345,6 +427,7 @@
                 list.append(row);
             });
 
+            list.append(copyBtn);
             Lampa.Controller.enable('content');
         };
 
