@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.8.1';
+    var PLUGIN_VERSION = '0.9.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -438,6 +438,137 @@
         }
     ];
 
+    // =========================================================================
+    // 2b. RCH (WebSocket-мост) для Z01-источников вроде Lift
+    // =========================================================================
+    var z01RchState = {
+        client: null,
+        connectionId: '',
+        ready: false,
+        connecting: false,
+        waiters: []
+    };
+
+    function getRchType() {
+        if (window.Lampa && Lampa.Platform && Lampa.Platform.is('android')) return 'apk';
+        return 'web';
+    }
+
+    function ensureZ01Rch(nwsUrl, network, log, callback) {
+        if (z01RchState.ready && z01RchState.connectionId) {
+            callback(z01RchState.connectionId);
+            return;
+        }
+        z01RchState.waiters.push(callback);
+        if (z01RchState.connecting) return;
+        z01RchState.connecting = true;
+
+        function flushWaiters(connId) {
+            z01RchState.connecting = false;
+            var list = z01RchState.waiters.slice();
+            z01RchState.waiters = [];
+            list.forEach(function (fn) {
+                try { fn(connId); } catch (e) {}
+            });
+        }
+
+        function connectWs() {
+            try {
+                if (z01RchState.client && z01RchState.client.socket) {
+                    try { z01RchState.client.socket.close(); } catch (e) {}
+                }
+                var client = new window.NativeWsClient(nwsUrl, { autoReconnect: false });
+                z01RchState.client = client;
+
+                var rchOrigin = nwsUrl.replace(/^ws(s?):\/\/([^\/?#]+).*/, 'http$1://$2');
+
+                client.on('RchClient', function (rchId, reqUrl, reqData, reqHeaders, returnHeaders) {
+                    function postBack(body) {
+                        var payload = (body && typeof body === 'object') ? JSON.stringify(body) : String(body || '');
+                        $.ajax({
+                            url: rchOrigin + '/rch/result?id=' + encodeURIComponent(rchId),
+                            type: 'POST',
+                            data: payload,
+                            async: true,
+                            cache: false,
+                            contentType: false,
+                            processData: false,
+                            error: function () {
+                                try { client.invoke('RchResult', rchId, ''); } catch (e) {}
+                            }
+                        });
+                    }
+
+                    if (reqUrl === 'ping') {
+                        postBack('pong');
+                        return;
+                    }
+                    if (reqUrl === 'eval' || reqUrl === 'evalrun') {
+                        postBack('');
+                        return;
+                    }
+                    var rchNet = new Lampa.Reguest();
+                    rchNet.native(reqUrl, function (resp) {
+                        postBack(resp);
+                    }, function () {
+                        postBack('');
+                    }, reqData, {
+                        dataType: 'text',
+                        timeout: 8000,
+                        headers: reqHeaders,
+                        returnHeaders: returnHeaders
+                    });
+                });
+
+                client.on('RchRegistry', function () {
+                    z01RchState.ready = true;
+                    log('Z01 RCH ready: nws_id=' + z01RchState.connectionId);
+                    flushWaiters(z01RchState.connectionId);
+                });
+
+                client.on('Connected', function (connectionId) {
+                    z01RchState.connectionId = connectionId || '';
+                    client.invoke('RchRegistry', {
+                        version: 154,
+                        host: location.host,
+                        rchtype: getRchType(),
+                        player: (window.Lampa && Lampa.Storage) ? Lampa.Storage.field('player') : '',
+                        account_email: (window.Lampa && Lampa.Storage) ? Lampa.Storage.get('account_email', '') : '',
+                        unic_id: (window.Lampa && Lampa.Storage) ? Lampa.Storage.get('lampac_unic_id', '') : '',
+                        profile_id: (window.Lampa && Lampa.Storage) ? Lampa.Storage.get('lampac_profile_id', '') : '',
+                        token: ''
+                    });
+                });
+
+                client.on('Closed', function () {
+                    z01RchState.ready = false;
+                    z01RchState.connectionId = '';
+                    if (z01RchState.connecting) flushWaiters('');
+                });
+
+                client.on('Error', function () {
+                    z01RchState.ready = false;
+                    if (z01RchState.connecting) flushWaiters('');
+                });
+
+                client.connect();
+            } catch (e) {
+                log('Z01 RCH ERR: ' + e.message);
+                flushWaiters('');
+            }
+        }
+
+        if (typeof window.NativeWsClient === 'undefined') {
+            log('Z01 RCH: loading nws-client-es5.js');
+            Lampa.Utils.putScript(['https://z01.online/js/nws-client-es5.js?v03022026'], function () {}, false, function () {
+                if (typeof window.NativeWsClient !== 'undefined') connectWs();
+                else flushWaiters('');
+            }, true);
+        } else {
+            connectWs();
+        }
+    }
+
     function createLampacSource(id, title, endpoint, delayMs) {
         function parseLampacData(data, movie, defaultSeason) {
             var out = [];
@@ -486,8 +617,18 @@
                         'year=' + encodeURIComponent(movie.year || ''),
                         'rjson=true'
                     ].join('&');
-                    var url = endpoint + '?' + params;
+                    var baseUrl = endpoint + '?' + params + '&rchtype=' + encodeURIComponent(getRchType());
+                    var rchRetried = false;
+
+                    function withNws(u) {
+                        if (z01RchState.connectionId && u.indexOf('nws_id=') === -1) {
+                            return u + (u.indexOf('?') === -1 ? '?' : '&') + 'nws_id=' + encodeURIComponent(z01RchState.connectionId);
+                        }
+                        return u;
+                    }
+
                     var runReq = function () {
+                        var url = withNws(baseUrl);
                         log(title + ' GET ' + url);
                         network.native(url, function (raw) {
                         var json = safeJson(raw);
@@ -496,7 +637,19 @@
                             return;
                         }
                         if (json.rch) {
-                            reject('требует RCH');
+                            if (rchRetried || !json.nws) {
+                                reject('RCH не ответил');
+                                return;
+                            }
+                            rchRetried = true;
+                            log(title + ' -> init RCH ' + json.nws);
+                            ensureZ01Rch(json.nws, network, log, function (connId) {
+                                if (!connId) {
+                                    reject('ошибка подключения RCH');
+                                    return;
+                                }
+                                runReq();
+                            });
                             return;
                         }
 
@@ -526,6 +679,7 @@
                                 if (sUrl.indexOf('rjson=true') === -1) {
                                     sUrl += (sUrl.indexOf('?') === -1 ? '?' : '&') + 'rjson=true';
                                 }
+                                sUrl = withNws(sUrl);
                                 var sNum = parseInt(sObj.s || (sObj.name && String(sObj.name).replace(/\D+/g, '')), 10) || (sIdx + 1);
                                 network.native(sUrl, function (rawS) {
                                     var sJson = safeJson(rawS);
@@ -565,11 +719,12 @@
 
     // Гибридные источники через Z01 (со ступенчатой задержкой против 503)
     SOURCES.push(
-        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 0),
-        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 300),
-        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 600),
-        createLampacSource('z01_vibix', 'Vibix (Z01)', 'http://ru.z01.online/lite/vibix', 900),
-        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi', 1200)
+        createLampacSource('z01_lift', 'Lift (Z01)', 'http://ru.z01.online/lite/lift', 0),
+        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 250),
+        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 550),
+        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 850),
+        createLampacSource('z01_vibix', 'Vibix (Z01)', 'http://ru.z01.online/lite/vibix', 1150),
+        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi', 1450)
     );
 
     // =========================================================================
