@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '0.9.2';
+    var PLUGIN_VERSION = '0.9.3';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -356,15 +356,22 @@
                                 if (Array.isArray(pl.movie) && pl.movie.length) {
                                     pl.movie.forEach(function (entry) {
                                         if (!entry || !entry.link) return;
+                                        if (entry.link.indexOf('abuse_') !== -1) return;
                                         var variants = expandFilmixLink(entry.link);
                                         if (!variants.length) return;
+                                        // Помечаем 480p/360p как доступные без PRO и ставим 480p первым по умолчанию
+                                        variants.forEach(function (v) {
+                                            var num = parseInt(v.quality, 10) || 0;
+                                            if (num > 480) v.quality = v.quality + ' (PRO)';
+                                        });
+                                        var freeVar = variants.find(function (v) { return (parseInt(v.quality, 10) || 0) <= 480; });
                                         streams.push({
                                             title: best.title || movie.search_title,
                                             season: 0,
                                             episode: 0,
                                             quality: variants.map(function (v) { return v.quality; }).join(' / '),
                                             translation: entry.translation || 'Оригинал',
-                                            url: variants[0].url,
+                                            url: freeVar ? freeVar.url : variants[0].url,
                                             qualities: variants
                                         });
                                     });
@@ -1037,13 +1044,6 @@
                             title: el.title || movie.search_title,
                             url: chosenUrl || el.url
                         };
-                        if (el.qualities && el.qualities.length > 1) {
-                            var qMap = {};
-                            el.qualities.forEach(function (q) {
-                                qMap[q.quality] = q.url;
-                            });
-                            obj.quality = qMap;
-                        }
                         if (el.subtitles && el.subtitles.length) {
                             obj.subtitles = el.subtitles;
                         }
