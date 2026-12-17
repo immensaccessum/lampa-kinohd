@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.0';
+    var PLUGIN_VERSION = '1.0.1';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -628,7 +628,7 @@
             if (!Array.isArray(data)) return out;
             data.forEach(function (el) {
                 if (!el || !el.url) return;
-                if (el.method && el.method !== 'play') return;
+                if (el.method && el.method !== 'play' && el.method !== 'call') return;
                 var variants = [];
                 if (el.quality && typeof el.quality === 'object') {
                     Object.keys(el.quality).forEach(function (qk) {
@@ -647,6 +647,7 @@
                     quality: qLabel,
                     translation: el.translate || el.voice_name || '',
                     url: variants.length ? variants[0].url : el.url,
+                    isCall: el.method === 'call',
                     qualities: variants.length > 1 ? variants : null,
                     subtitles: Array.isArray(el.subtitles) ? el.subtitles : []
                 });
@@ -672,6 +673,8 @@
                     ].join('&');
                     var baseUrl = endpoint + '?' + params + '&rchtype=' + encodeURIComponent(getRchType());
                     var rchRetried = false;
+                    var hostFallbackUsed = false;
+                    var similarFollowed = false;
 
                     function withNws(u) {
                         if (z01RchState.connectionId && u.indexOf('nws_id=') === -1) {
@@ -680,8 +683,8 @@
                         return u;
                     }
 
-                    var runReq = function () {
-                        var url = withNws(baseUrl);
+                    var runReq = function (overrideUrl) {
+                        var url = withNws(overrideUrl || baseUrl);
                         log(title + ' GET ' + url);
                         network.native(url, function (raw) {
                         var json = safeJson(raw);
@@ -701,9 +704,27 @@
                                     reject('ошибка подключения RCH');
                                     return;
                                 }
-                                runReq();
+                                runReq(overrideUrl);
                             }, true);
                             return;
+                        }
+
+                        // Похожие карточки (similar) -> выбираем лучшую по году/названию
+                        if (json.type === 'similar' && !similarFollowed && Array.isArray(json.data) && json.data.length) {
+                            similarFollowed = true;
+                            var targetYear = movie.year ? String(movie.year) : '';
+                            var bestSim = json.data.find(function (x) {
+                                return x && x.url && targetYear && String(x.year || x.title || '').indexOf(targetYear) !== -1;
+                            }) || json.data[0];
+                            if (bestSim && bestSim.url) {
+                                var simUrl = bestSim.url;
+                                if (simUrl.indexOf('rjson=true') === -1) {
+                                    simUrl += (simUrl.indexOf('?') === -1 ? '?' : '&') + 'rjson=true';
+                                }
+                                log(title + ' similar -> ' + (bestSim.title || simUrl));
+                                runReq(simUrl);
+                                return;
+                            }
                         }
 
                         var direct = parseLampacData(json.data, movie, 0);
@@ -760,6 +781,15 @@
                     }, function (err) {
                         var eStr = formatErr(err);
                         log(title + ' ERR: ' + eStr);
+                        // Фоллбэк с ru.z01.online на резервный s1.z01.online при 503/DNS
+                        if (!hostFallbackUsed && url.indexOf('://ru.z01.online/') !== -1 &&
+                            (eStr.indexOf('status=503') !== -1 || eStr.indexOf('status=0') !== -1)) {
+                            hostFallbackUsed = true;
+                            var fbUrl = url.replace('://ru.z01.online/', '://s1.z01.online/');
+                            log(title + ' fallback -> s1.z01.online');
+                            runReq(fbUrl);
+                            return;
+                        }
                         reject(eStr);
                     });
                     };
@@ -777,16 +807,13 @@
         createLampacSource('wtch_rutube', 'Rutube', 'http://wtch.ch/lite/rutubemovie', 300)
     );
 
-    // Гибридные источники через Z01 (со ступенчатой задержкой против 503)
+    // Гибридные источники через Z01 (со ступенчатой задержкой и фоллбэком на s1.z01.online)
     SOURCES.push(
         createLampacSource('z01_lift', 'Lift (Z01)', 'http://ru.z01.online/lite/lift', 0),
         createLampacSource('z01_cdnvideohub', 'CDNVideoHub (Z01)', 'http://ru.z01.online/lite/cdnvideohub', 250),
-        createLampacSource('z01_videodb', 'VideoDB (Z01)', 'http://ru.z01.online/lite/videodb', 500),
-        createLampacSource('z01_remux', 'Remux 4K (Z01)', 'http://ru.z01.online/lite/remux', 750),
-        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 1000),
-        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 1250),
-        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 1500),
-        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi', 1750)
+        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 500),
+        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 750),
+        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 1000)
     );
 
     // =========================================================================
@@ -1168,25 +1195,62 @@
                         Lampa.Player.playlist(playlist);
                     }
 
-                    if (item.qualities && item.qualities.length > 1 && Lampa.Select && Lampa.Select.show) {
-                        Lampa.Select.show({
-                            title: (item.translation || item.title || 'Качество'),
-                            items: item.qualities.map(function (q) {
-                                return {
-                                    title: q.quality,
-                                    url: q.url
-                                };
-                            }),
-                            onSelect: function (selected) {
-                                Lampa.Controller.toggle('content');
-                                startPlay(selected.url);
-                            },
-                            onBack: function () {
-                                Lampa.Controller.toggle('content');
+                    function chooseAndPlay(targetItem) {
+                        if (targetItem.qualities && targetItem.qualities.length > 1 && Lampa.Select && Lampa.Select.show) {
+                            Lampa.Select.show({
+                                title: (targetItem.translation || targetItem.title || 'Качество'),
+                                items: targetItem.qualities.map(function (q) {
+                                    return {
+                                        title: q.quality,
+                                        url: q.url
+                                    };
+                                }),
+                                onSelect: function (selected) {
+                                    Lampa.Controller.toggle('content');
+                                    startPlay(selected.url);
+                                },
+                                onBack: function () {
+                                    Lampa.Controller.toggle('content');
+                                }
+                            });
+                        } else {
+                            startPlay(targetItem.url);
+                        }
+                    }
+
+                    if (item.isCall) {
+                        var callUrl = item.url;
+                        if (callUrl.indexOf('rjson=true') === -1) {
+                            callUrl += (callUrl.indexOf('?') === -1 ? '?' : '&') + 'rjson=true';
+                        }
+                        if (z01RchState.connectionId && callUrl.indexOf('nws_id=') === -1) {
+                            callUrl += '&nws_id=' + encodeURIComponent(z01RchState.connectionId);
+                        }
+                        if (Lampa.Noty) Lampa.Noty.show('Получение ссылки...');
+                        addLog('CALL: ' + callUrl);
+                        network.native(callUrl, function (rawCall) {
+                            var res = safeJson(rawCall);
+                            if (!res || !res.url) {
+                                if (Lampa.Noty) Lampa.Noty.show('Ссылка не найдена');
+                                return;
                             }
+                            var resolvedVars = [];
+                            if (res.quality && typeof res.quality === 'object') {
+                                Object.keys(res.quality).forEach(function (qk) {
+                                    if (res.quality[qk]) resolvedVars.push({ quality: qk, url: res.quality[qk] });
+                                });
+                            }
+                            item.url = resolvedVars.length ? resolvedVars[0].url : res.url;
+                            item.qualities = resolvedVars.length > 1 ? resolvedVars : null;
+                            if (Array.isArray(res.subtitles) && res.subtitles.length) item.subtitles = res.subtitles;
+                            item.isCall = false;
+                            chooseAndPlay(item);
+                        }, function (err) {
+                            addLog('CALL ERR: ' + formatErr(err));
+                            if (Lampa.Noty) Lampa.Noty.show('Ошибка получения ссылки');
                         });
                     } else {
-                        startPlay(item.url);
+                        chooseAndPlay(item);
                     }
                 });
 
