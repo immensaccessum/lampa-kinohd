@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.8.0';
+    var PLUGIN_VERSION = '0.8.1';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -112,10 +112,22 @@
             var score = 0;
             var itemOrig = (item.original_title || '').toLowerCase().trim();
             var itemTitle = (item.title || '').toLowerCase().trim();
+            var itemYear = item.year ? parseInt(item.year, 10) : 0;
 
-            if (targetOrig && itemOrig && itemOrig === targetOrig) score += 50;
-            if (targetTitle && itemTitle && itemTitle === targetTitle) score += 40;
-            if (targetYear && item.year && Math.abs(parseInt(item.year, 10) - targetYear) <= 1) score += 20;
+            if (targetOrig && itemOrig) {
+                if (itemOrig === targetOrig) score += 45;
+                else if (itemOrig.indexOf(targetOrig) !== -1 || targetOrig.indexOf(itemOrig) !== -1) score += 25;
+            }
+            if (targetTitle && itemTitle) {
+                if (itemTitle === targetTitle) score += 35;
+                else if (itemTitle.indexOf(targetTitle) !== -1 || targetTitle.indexOf(itemTitle) !== -1) score += 20;
+            }
+            if (targetYear && itemYear) {
+                var diff = Math.abs(itemYear - targetYear);
+                if (diff === 0) score += 70;
+                else if (diff === 1) score += 35;
+                else score -= 30;
+            }
             if (movie.is_serial && item.serial_stats) score += 15;
             if (!movie.is_serial && !item.serial_stats) score += 10;
 
@@ -426,7 +438,7 @@
         }
     ];
 
-    function createLampacSource(id, title, endpoint) {
+    function createLampacSource(id, title, endpoint, delayMs) {
         function parseLampacData(data, movie, defaultSeason) {
             var out = [];
             if (!Array.isArray(data)) return out;
@@ -475,9 +487,9 @@
                         'rjson=true'
                     ].join('&');
                     var url = endpoint + '?' + params;
-                    log(title + ' GET ' + url);
-
-                    network.native(url, function (raw) {
+                    var runReq = function () {
+                        log(title + ' GET ' + url);
+                        network.native(url, function (raw) {
                         var json = safeJson(raw);
                         if (!json || typeof json !== 'object') {
                             reject('пустой ответ');
@@ -543,19 +555,21 @@
                         log(title + ' ERR: ' + eStr);
                         reject(eStr);
                     });
+                    };
+                    if (delayMs > 0) setTimeout(runReq, delayMs);
+                    else runReq();
                 });
             }
         };
     }
 
-    // Гибридные источники через Z01 (работают без VPN и без RCH)
+    // Гибридные источники через Z01 (со ступенчатой задержкой против 503)
     SOURCES.push(
-        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo'),
-        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb'),
-        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm'),
-        createLampacSource('z01_vibix', 'Vibix (Z01)', 'http://ru.z01.online/lite/vibix'),
-        createLampacSource('z01_collaps', 'Collaps (Z01)', 'http://ru.z01.online/lite/collaps'),
-        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi')
+        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 0),
+        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 300),
+        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 600),
+        createLampacSource('z01_vibix', 'Vibix (Z01)', 'http://ru.z01.online/lite/vibix', 900),
+        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi', 1200)
     );
 
     // =========================================================================
