@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.2.1';
+    var PLUGIN_VERSION = '0.2.2';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -88,9 +88,9 @@
             parse: function (movie, network) {
                 return new Promise(function (resolve, reject) {
                     var queries = [];
-                    if (movie.search_title) queries.push(movie.search_title);
-                    if (movie.original_title && movie.original_title !== movie.search_title) {
-                        queries.push(movie.original_title);
+                    if (movie.original_title) queries.push(movie.original_title);
+                    if (movie.search_title && movie.search_title !== movie.original_title) {
+                        queries.push(movie.search_title);
                     }
                     if (!queries.length) {
                         reject('Пустое название фильма');
@@ -181,6 +181,10 @@
                                 reject('post #' + best.id + ': ' + (err && err.status ? 'HTTP ' + err.status : String(err)));
                             });
                         }, function (err) {
+                            if (idx + 1 < queries.length) {
+                                runSearch(idx + 1);
+                                return;
+                            }
                             reject('search: ' + (err && err.status ? 'HTTP ' + err.status : String(err)));
                         });
                     }
