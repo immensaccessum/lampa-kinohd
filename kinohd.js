@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '0.9.6';
+    var PLUGIN_VERSION = '0.9.7';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -33,6 +33,19 @@
         if (err.responseText) parts.push('body=' + String(err.responseText).slice(0, 200));
         if (err.message) parts.push('msg=' + err.message);
         return parts.length ? parts.join(', ') : String(err);
+    }
+
+    function humanizeError(raw) {
+        var s = String(raw || '').toLowerCase();
+        if (!s) return 'Не найдено';
+        if (s.indexOf('таймаут') !== -1 || s.indexOf('timeout') !== -1) return 'Превышено время ожидания';
+        if (s.indexOf('unable to resolve host') !== -1 || s.indexOf('no address') !== -1 || s.indexOf('failed to connect') !== -1 || s.indexOf('status=0') !== -1) return 'Нет связи с сервером (DNS / сеть)';
+        if (s.indexOf('status=410') !== -1 || s.indexOf('status=403') !== -1) return 'Заблокировано в регионе (нужен VPN)';
+        if (s.indexOf('status=503') !== -1 || s.indexOf('status=502') !== -1 || s.indexOf('status=500') !== -1 || s.indexOf('status=504') !== -1) return 'Сервер временно недоступен';
+        if (s.indexOf('status=404') !== -1 || s.indexOf('не найдено') !== -1 || s.indexOf('поиск пуст') !== -1 || s.indexOf('0 потоков') !== -1 || s.indexOf('без ссылок') !== -1 || s.indexOf('нет серий') !== -1 || s.indexOf('пустой ответ') !== -1) return 'Не найдено';
+        if (s.indexOf('rch') !== -1) return 'Ошибка RCH-подключения';
+        if (s.indexOf('imdb_id') !== -1) return 'Нет ID фильма';
+        return 'Ошибка загрузки';
     }
 
     function copyText(text) {
@@ -934,7 +947,7 @@
                             ? 'Сезонов: ' + sKeys.length + ' • Серий: ' + st.items.length
                             : 'Найдено потоков: ' + st.items.length;
                     } else {
-                        sub = st.error || 'Не найдено';
+                        sub = humanizeError(st.error);
                     }
 
                     var bg = st.status === 'ok' ? 'rgba(60,180,90,0.2)' : 'rgba(255,255,255,0.07)';
