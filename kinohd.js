@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kinohd_online';
     var PLUGIN_NAME = 'Кино HD';
-    var PLUGIN_VERSION = '0.7.0';
+    var PLUGIN_VERSION = '0.8.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -228,108 +228,68 @@
             }
         },
         {
-            id: 'hdrezka',
-            title: 'HDRezka',
+            id: 'animevost',
+            title: 'Animevost',
             enabled: true,
             parse: function (movie, network, log) {
-                function decodeRezkaStreams(raw) {
-                    if (!raw) return '';
-                    var str = String(raw);
-                    if (str.indexOf('#h') === 0) {
-                        var trash = ['$$!!@$$@^!@#$$@', '@@@@@!##!^^^', '####^!!##!@@', '^^^!@##!!##', '$$#!!@#!@##'];
-                        var s = str.slice(2);
-                        for (var i = 0; i < 2; i++) {
-                            s = s.replace(/\/\/_\/\//g, '');
-                            trash.forEach(function (t) {
-                                try {
-                                    var b = btoa(t);
-                                    s = s.split(b).join('');
-                                } catch (e) {}
-                            });
-                        }
-                        try {
-                            str = atob(s);
-                        } catch (e) {
-                            return '';
-                        }
-                    }
-                    return str;
-                }
-
-                function parseRezkaQualityString(decoded, baseTitle, translation, season, episode) {
-                    var out = [];
-                    if (!decoded) return out;
-                    var parts = decoded.split(',');
-                    parts.forEach(function (part) {
-                        var m = part.match(/\[([^\]]+)\](.*)/);
-                        if (!m) return;
-                        var q = m[1].trim();
-                        var urls = m[2].split(' or ').map(function (u) { return u.trim(); }).filter(Boolean);
-                        // Предпочитаем .mp4 или .m3u8
-                        var bestUrl = urls.find(function (u) { return u.indexOf('.mp4') !== -1; }) || urls[0];
-                        if (bestUrl) {
-                            out.push({
-                                title: baseTitle,
-                                season: season || 0,
-                                episode: episode || 0,
-                                quality: q,
-                                translation: translation || 'HDRezka',
-                                url: bestUrl
-                            });
-                        }
-                    });
-                    return out.reverse();
-                }
-
                 return new Promise(function (resolve, reject) {
-                    var q = encodeURIComponent(movie.search_title || movie.original_title);
-                    var searchUrl = 'https://hdrezka.me/search/?do=search&subaction=search&q=' + q;
-                    log('HDRezka GET ' + searchUrl);
+                    var q = movie.search_title || movie.original_title;
+                    if (!q) {
+                        reject('пустое название');
+                        return;
+                    }
+                    var searchUrl = 'https://api.animevost.org/v1/search';
+                    log('Animevost POST ' + searchUrl + ' name=' + q);
 
-                    network.native(searchUrl, function (html) {
-                        if (typeof html !== 'string' || !html) {
-                            reject('пустой ответ');
-                            return;
-                        }
-                        var m = html.match(/https:\/\/hdrezka\.me\/(?:films|series|cartoons|animation)\/[^"'<>]+\.html/);
-                        if (!m) {
-                            log('HDRezka: карточка не найдена в поиске');
+                    network.native(searchUrl, function (raw) {
+                        var res = safeJson(raw);
+                        var list = res && Array.isArray(res.data) ? res.data : [];
+                        if (!list.length) {
                             reject('не найдено');
                             return;
                         }
-                        var pageUrl = m[0];
-                        log('HDRezka GET ' + pageUrl);
+                        var best = list[0];
+                        var plUrl = 'https://api.animevost.org/v1/playlist';
+                        log('Animevost match: #' + best.id + ' ' + (best.title || ''));
 
-                        network.native(pageUrl, function (pageHtml) {
-                            if (typeof pageHtml !== 'string' || !pageHtml) {
-                                reject('пустая страница');
+                        network.native(plUrl, function (rawPl) {
+                            var pl = safeJson(rawPl);
+                            if (!Array.isArray(pl) || !pl.length) {
+                                reject('плейлист пуст');
                                 return;
                             }
-                            var streamsMatch = pageHtml.match(/"streams"\s*:\s*"([^"]+)"/);
-                            if (!streamsMatch) {
-                                log('HDRezka: streams не найдены на странице');
-                                reject('потоки скрыты/нужен ajax');
+                            var streams = [];
+                            pl.forEach(function (ep, idx) {
+                                var variants = [];
+                                if (ep.hd) variants.push({ quality: '720p', url: ep.hd });
+                                if (ep.std) variants.push({ quality: '480p', url: ep.std });
+                                if (!variants.length) return;
+                                streams.push({
+                                    title: ep.name || ('Серия ' + (idx + 1)),
+                                    season: 1,
+                                    episode: idx + 1,
+                                    quality: variants.map(function (v) { return v.quality; }).join(' / '),
+                                    translation: 'Animevost',
+                                    url: variants[0].url,
+                                    qualities: variants
+                                });
+                            });
+                            log('Animevost parsed streams: ' + streams.length);
+                            if (!streams.length) {
+                                reject('нет ссылок');
                                 return;
                             }
-                            var rawStreams = streamsMatch[1].replace(/\\\//g, '/');
-                            var decoded = decodeRezkaStreams(rawStreams);
-                            var items = parseRezkaQualityString(decoded, movie.search_title, 'HDRezka', 0, 0);
-                            log('HDRezka parsed streams: ' + items.length);
-                            if (!items.length) {
-                                reject('не удалось декодировать потоки');
-                                return;
-                            }
-                            resolve(items);
+                            resolve(streams);
                         }, function (err) {
                             var eStr = formatErr(err);
-                            log('HDRezka page ERR: ' + eStr);
+                            log('Animevost playlist ERR: ' + eStr);
                             reject(eStr);
-                        }, false, { dataType: 'text' });
+                        }, 'id=' + encodeURIComponent(best.id));
                     }, function (err) {
                         var eStr = formatErr(err);
-                        log('HDRezka search ERR: ' + eStr);
+                        log('Animevost search ERR: ' + eStr);
                         reject(eStr);
-                    }, false, { dataType: 'text' });
+                    }, 'name=' + encodeURIComponent(q));
                 });
             }
         },
@@ -465,6 +425,138 @@
             }
         }
     ];
+
+    function createLampacSource(id, title, endpoint) {
+        function parseLampacData(data, movie, defaultSeason) {
+            var out = [];
+            if (!Array.isArray(data)) return out;
+            data.forEach(function (el) {
+                if (!el || !el.url) return;
+                if (el.method && el.method !== 'play') return;
+                var variants = [];
+                if (el.quality && typeof el.quality === 'object') {
+                    Object.keys(el.quality).forEach(function (qk) {
+                        if (el.quality[qk]) {
+                            variants.push({ quality: qk, url: el.quality[qk] });
+                        }
+                    });
+                }
+                var qLabel = variants.length
+                    ? variants.map(function (v) { return v.quality; }).join(' / ')
+                    : (el.maxquality || 'HLS');
+                out.push({
+                    title: el.title || el.name || movie.search_title,
+                    season: parseInt(el.s, 10) || defaultSeason || 0,
+                    episode: parseInt(el.e, 10) || 0,
+                    quality: qLabel,
+                    translation: el.translate || el.voice_name || '',
+                    url: variants.length ? variants[0].url : el.url,
+                    qualities: variants.length > 1 ? variants : null,
+                    subtitles: Array.isArray(el.subtitles) ? el.subtitles : []
+                });
+            });
+            return out;
+        }
+
+        return {
+            id: id,
+            title: title,
+            enabled: true,
+            parse: function (movie, network, log) {
+                return new Promise(function (resolve, reject) {
+                    var params = [
+                        'id=' + encodeURIComponent(movie.id || ''),
+                        'imdb_id=' + encodeURIComponent(movie.imdb_id || ''),
+                        'kinopoisk_id=' + encodeURIComponent(movie.kinopoisk_id || ''),
+                        'title=' + encodeURIComponent(movie.search_title || ''),
+                        'original_title=' + encodeURIComponent(movie.original_title || ''),
+                        'serial=' + (movie.is_serial ? '1' : '0'),
+                        'year=' + encodeURIComponent(movie.year || ''),
+                        'rjson=true'
+                    ].join('&');
+                    var url = endpoint + '?' + params;
+                    log(title + ' GET ' + url);
+
+                    network.native(url, function (raw) {
+                        var json = safeJson(raw);
+                        if (!json || typeof json !== 'object') {
+                            reject('пустой ответ');
+                            return;
+                        }
+                        if (json.rch) {
+                            reject('требует RCH');
+                            return;
+                        }
+
+                        var direct = parseLampacData(json.data, movie, 0);
+                        if (direct.length) {
+                            log(title + ' parsed streams: ' + direct.length);
+                            resolve(direct);
+                            return;
+                        }
+
+                        // Сериалы: type === 'season' -> подгружаем сезоны (до 6)
+                        if (json.type === 'season' && Array.isArray(json.data) && json.data.length) {
+                            var seasons = json.data.slice(0, 6);
+                            var allStreams = [];
+                            var left = seasons.length;
+
+                            seasons.forEach(function (sObj, sIdx) {
+                                var sUrl = sObj.url;
+                                if (!sUrl) {
+                                    left--;
+                                    if (left <= 0) {
+                                        if (allStreams.length) resolve(allStreams);
+                                        else reject('нет серий');
+                                    }
+                                    return;
+                                }
+                                if (sUrl.indexOf('rjson=true') === -1) {
+                                    sUrl += (sUrl.indexOf('?') === -1 ? '?' : '&') + 'rjson=true';
+                                }
+                                var sNum = parseInt(sObj.s || (sObj.name && String(sObj.name).replace(/\D+/g, '')), 10) || (sIdx + 1);
+                                network.native(sUrl, function (rawS) {
+                                    var sJson = safeJson(rawS);
+                                    if (sJson && Array.isArray(sJson.data)) {
+                                        allStreams = allStreams.concat(parseLampacData(sJson.data, movie, sNum));
+                                    }
+                                    left--;
+                                    if (left <= 0) {
+                                        log(title + ' parsed season streams: ' + allStreams.length);
+                                        if (allStreams.length) resolve(allStreams);
+                                        else reject('нет серий');
+                                    }
+                                }, function () {
+                                    left--;
+                                    if (left <= 0) {
+                                        if (allStreams.length) resolve(allStreams);
+                                        else reject('ошибка сезонов');
+                                    }
+                                });
+                            });
+                            return;
+                        }
+
+                        reject('не найдено');
+                    }, function (err) {
+                        var eStr = formatErr(err);
+                        log(title + ' ERR: ' + eStr);
+                        reject(eStr);
+                    });
+                });
+            }
+        };
+    }
+
+    // Гибридные источники через Z01 (работают без VPN и без RCH)
+    SOURCES.push(
+        createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo'),
+        createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb'),
+        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm'),
+        createLampacSource('z01_vibix', 'Vibix (Z01)', 'http://ru.z01.online/lite/vibix'),
+        createLampacSource('z01_collaps', 'Collaps (Z01)', 'http://ru.z01.online/lite/collaps'),
+        createLampacSource('z01_ashdi', 'Ashdi (Z01)', 'http://ru.z01.online/lite/ashdi')
+    );
 
     // =========================================================================
     // 3. Нормализация данных карточки фильма
