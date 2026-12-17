@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.1';
+    var PLUGIN_VERSION = '1.0.2';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -622,7 +622,7 @@
         }
     }
 
-    function createLampacSource(id, title, endpoint, delayMs) {
+    function createLampacSource(id, title, endpoint, delayMs, opts) {
         function parseLampacData(data, movie, defaultSeason) {
             var out = [];
             if (!Array.isArray(data)) return out;
@@ -659,6 +659,7 @@
             id: id,
             title: title,
             enabled: true,
+            movieOnly: Boolean(opts && opts.movieOnly),
             parse: function (movie, network, log) {
                 return new Promise(function (resolve, reject) {
                     var params = [
@@ -803,8 +804,8 @@
     // Источники через wtch.ch (РФ, без RCH, без VPN)
     SOURCES.push(
         createLampacSource('wtch_filmixrezka', 'FilmixRezka', 'http://wtch.ch/lite/filmixrezka', 0),
-        createLampacSource('wtch_vkmovie', 'VK Видео', 'http://wtch.ch/lite/vkmovie', 150),
-        createLampacSource('wtch_rutube', 'Rutube', 'http://wtch.ch/lite/rutubemovie', 300)
+        createLampacSource('wtch_vkmovie', 'VK Видео', 'http://wtch.ch/lite/vkmovie', 150, { movieOnly: true }),
+        createLampacSource('wtch_rutube', 'Rutube', 'http://wtch.ch/lite/rutubemovie', 300, { movieOnly: true })
     );
 
     // Гибридные источники через Z01 (со ступенчатой задержкой и фоллбэком на s1.z01.online)
@@ -938,7 +939,9 @@
         };
 
         this.startParsing = function () {
-            var activeSources = SOURCES.filter(function (s) { return s.enabled; });
+            var activeSources = SOURCES.filter(function (s) {
+                return s.enabled && (!s.movieOnly || !movie.is_serial);
+            });
             state.pending = 0;
             state.sourceOrder = [];
             state.sourceState = {};
