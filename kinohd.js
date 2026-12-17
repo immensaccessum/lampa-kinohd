@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '0.9.4';
+    var PLUGIN_VERSION = '0.9.5';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -811,7 +811,7 @@
         });
 
         this.create = function () {
-            this.activity.loader(true);
+            this.activity.loader(false);
 
             html.append(topBar);
             html.append(scroll.render());
@@ -849,7 +849,10 @@
             }
 
             activeSources.forEach(function (source) {
-                source.parse(movie, network, addLog)
+                var timeoutPromise = new Promise(function (_, rej) {
+                    setTimeout(function () { rej('таймаут (10с)'); }, 10000);
+                });
+                Promise.race([source.parse(movie, network, addLog), timeoutPromise])
                     .then(function (items) {
                         if (destroyed) return;
                         var st = state.sourceState[source.id];
@@ -911,9 +914,15 @@
             scroll.reset();
             this.updateStatus();
 
-            // Уровень 1: Список источников
+            // Уровень 1: Список источников (сначала найденные ✅, затем ⏳, внизу ❌)
             if (state.selectedSourceId === null) {
-                state.sourceOrder.forEach(function (id) {
+                var rank = { ok: 0, loading: 1, error: 2 };
+                var sortedOrder = state.sourceOrder.slice().sort(function (a, b) {
+                    var ra = rank[state.sourceState[a].status];
+                    var rb = rank[state.sourceState[b].status];
+                    return ra - rb;
+                });
+                sortedOrder.forEach(function (id) {
                     var st = state.sourceState[id];
                     var badge = st.status === 'loading' ? '⏳' : (st.status === 'ok' ? '✅' : '❌');
                     var sub = '';
