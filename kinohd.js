@@ -7,7 +7,8 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн 🖼️';
-    var PLUGIN_VERSION = '1.2.0';
+    var PLUGIN_VERSION = '1.2.1';
+    var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
         try {
@@ -1060,9 +1061,6 @@
         var topBar = $(
             '<div class="kino-topbar" style="display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.8em 1.5em;">' +
                 '<div class="kino-status" style="opacity: 0.9; font-size: 0.95em; flex: 1;"></div>' +
-                (getBoolSetting('letovkino_show_log', true)
-                    ? '<div class="selector kino-copy-btn" style="padding: 0.5em 1em; border-radius: 0.5em; background: rgba(255,180,0,0.22); white-space: nowrap; font-size: 0.9em;">📋 Лог</div>'
-                    : '') +
             '</div>'
         );
         var statusEl = topBar.find('.kino-status');
@@ -1100,6 +1098,7 @@
              .concat(GLOBAL_SEARCH_LOGS.length ? ['--- GLOBAL SEARCH ---'].concat(GLOBAL_SEARCH_LOGS) : [])
              .join('\n');
         }
+        LAST_LOG_GETTER = getFullLog;
 
         copyBtnEl.on('hover:enter click', function (e) {
             e.stopPropagation();
@@ -1997,8 +1996,14 @@
 
         Lampa.SettingsApi.addParam({
             component: 'letovkino_settings',
-            param: { name: 'letovkino_show_log', type: 'trigger', default: true },
-            field: { name: 'Кнопка «📋 Лог»', description: 'Показывать кнопку копирования лога на экране онлайн-источников' }
+            param: { type: 'button' },
+            field: { name: '📋 Скопировать последний лог', description: 'Копирует лог последнего открытого фильма и глобального поиска' },
+            onChange: function () {
+                var txt = LAST_LOG_GETTER
+                    ? LAST_LOG_GETTER()
+                    : (['LetovKino v' + PLUGIN_VERSION].concat(GLOBAL_SEARCH_LOGS.length ? ['--- GLOBAL SEARCH ---'].concat(GLOBAL_SEARCH_LOGS) : ['Лог пока пуст']).join('\n'));
+                copyText(txt);
+            }
         });
 
         Lampa.SettingsApi.addParam({
