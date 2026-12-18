@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.6';
+    var PLUGIN_VERSION = '1.0.7';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -1021,7 +1021,8 @@
             sourceState: {},
             logs: [],
             selectedSourceId: null,
-            selectedSeason: null
+            selectedSeason: null,
+            selectedTranslation: null
         };
         var destroyed = false;
 
@@ -1318,6 +1319,7 @@
                 } else {
                     state.selectedSourceId = null;
                 }
+                state.selectedTranslation = null;
                 self.renderView();
             });
             backRow.on('hover:focus', function (e) {
@@ -1328,6 +1330,50 @@
             var itemsToShow = (state.selectedSeason !== null && seasonsMap[state.selectedSeason])
                 ? seasonsMap[state.selectedSeason]
                 : items;
+
+            // Если в сезоне/сериале несколько озвучек — группируем по озвучке, чтобы не было дублей серий
+            var translations = [];
+            itemsToShow.forEach(function (it) {
+                var tr = it.translation || '';
+                if (tr && translations.indexOf(tr) === -1) translations.push(tr);
+            });
+            var hasEpisodes = state.selectedSeason !== null || itemsToShow.some(function (it) { return it.episode > 0; });
+            if (hasEpisodes && translations.length > 1) {
+                if (!state.selectedTranslation || translations.indexOf(state.selectedTranslation) === -1) {
+                    state.selectedTranslation = translations[0];
+                }
+                var voiceRow = $(
+                    '<div class="selector kino-item" style="padding: 0.9em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(120,180,255,0.16); font-weight: 600;">' +
+                        '🎙 Озвучка: ' + state.selectedTranslation + ' (всего ' + translations.length + ' — ОК для смены)' +
+                    '</div>'
+                );
+                voiceRow.on('hover:enter', function () {
+                    if (Lampa.Select && Lampa.Select.show) {
+                        Lampa.Select.show({
+                            title: 'Выберите озвучку',
+                            items: translations.map(function (tr) {
+                                return { title: tr, selected: tr === state.selectedTranslation };
+                            }),
+                            onSelect: function (sel) {
+                                state.selectedTranslation = sel.title;
+                                Lampa.Controller.toggle('content');
+                                self.renderView();
+                            },
+                            onBack: function () {
+                                Lampa.Controller.toggle('content');
+                            }
+                        });
+                    }
+                });
+                voiceRow.on('hover:focus', function (e) {
+                    scroll.update($(e.target), true);
+                });
+                scroll.append(voiceRow);
+
+                itemsToShow = itemsToShow.filter(function (it) {
+                    return (it.translation || '') === state.selectedTranslation;
+                });
+            }
 
             itemsToShow.forEach(function (item, idx) {
                 var row = $(
