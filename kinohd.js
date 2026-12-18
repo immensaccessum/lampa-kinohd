@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.5';
+    var PLUGIN_VERSION = '1.1.6';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1695,7 +1695,7 @@
         if (!container.length || container.find('.button--kino').length) return;
 
         var btn = $(
-            '<div class="full-start__button selector button--kino">' +
+            '<div class="full-start__button selector view--online button--kino">' +
                 '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">' +
                     '<path d="M8 5v14l11-7z"/>' +
                 '</svg>' +
@@ -1918,28 +1918,25 @@
         var unwantedRe = /^(cub|ai(\s|$)|ии(\s|$))/i;
         function pruneUnwantedSearchTabs() {
             try {
-                if (Lampa.Search && Array.isArray(Lampa.Search.sources)) {
-                    for (var i = Lampa.Search.sources.length - 1; i >= 0; i--) {
-                        var s = Lampa.Search.sources[i];
-                        if (s && s.title && unwantedRe.test(String(s.title).trim())) {
-                            Lampa.Search.sources.splice(i, 1);
-                        }
+                $('.search .selector, .search-sources .selector, .search-box__tabs .selector, .search-source__tab').each(function () {
+                    var $el = $(this);
+                    var txt = $el.text().trim();
+                    if (txt && txt.length < 30 && unwantedRe.test(txt)) {
+                        $el.remove();
                     }
-                }
-            } catch (e) {}
-            try {
-                $('.search-sources .selector, .search-box__tabs .selector, .search-source__tab').each(function () {
-                    var txt = $(this).text().trim();
-                    if (unwantedRe.test(txt)) $(this).remove();
                 });
             } catch (e) {}
         }
-        pruneUnwantedSearchTabs();
-        if (Lampa.Listener && Lampa.Listener.follow) {
-            Lampa.Listener.follow('search', function () {
+        if (Lampa.Search && typeof Lampa.Search.open === 'function' && !Lampa.Search._kinoWrapped) {
+            var origSearchOpen = Lampa.Search.open;
+            Lampa.Search._kinoWrapped = true;
+            Lampa.Search.open = function () {
+                var res = origSearchOpen.apply(this, arguments);
                 setTimeout(pruneUnwantedSearchTabs, 50);
-                setTimeout(pruneUnwantedSearchTabs, 250);
-            });
+                setTimeout(pruneUnwantedSearchTabs, 200);
+                setTimeout(pruneUnwantedSearchTabs, 500);
+                return res;
+            };
         }
     }
 
