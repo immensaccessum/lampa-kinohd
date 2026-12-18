@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.5';
+    var PLUGIN_VERSION = '1.3.6';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1105,6 +1105,8 @@
         var year = releaseDate ? String(releaseDate).slice(0, 4) : '';
         var isSerial = Boolean(movie.number_of_seasons || movie.first_air_date);
         var isAnime = movie.original_language === 'ja' || (
+            movie.source === 'letov_aniliberty' || Boolean(movie.aniliberty_id)
+        ) || (
             Array.isArray(movie.genres) && movie.genres.some(function (g) {
                 return g && (g.id === 16 || /аним|anime|мульт/i.test(String(g.name || '')));
             })
@@ -2109,7 +2111,9 @@
                     : [{ id: 16, name: 'Аниме' }];
                 return {
                     id: it.id,
+                    aniliberty_id: it.id,
                     source: 'letov_aniliberty',
+                    original_language: 'ja',
                     title: title,
                     name: title,
                     original_title: orig,
