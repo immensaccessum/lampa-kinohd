@@ -6,7 +6,12 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.0';
+    var PLUGIN_VERSION = '1.1.1';
+    var GLOBAL_SEARCH_LOGS = [];
+    function addSearchLog(line) {
+        GLOBAL_SEARCH_LOGS.push(line);
+        if (GLOBAL_SEARCH_LOGS.length > 30) GLOBAL_SEARCH_LOGS.shift();
+    }
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -260,24 +265,36 @@
             parse: function (movie, network, log) {
                 return new Promise(function (resolve, reject) {
                     var token = '41dd95f84c21719b09d6c71182237a25';
-                    var qParams = ['token=' + token, 'with_episodes=true'];
-                    if (movie.kinopoisk_id) {
-                        qParams.push('kinopoisk_id=' + encodeURIComponent(movie.kinopoisk_id));
-                    } else if (movie.imdb_id) {
-                        qParams.push('imdb_id=' + encodeURIComponent(movie.imdb_id));
-                    } else if (movie.search_title || movie.original_title) {
-                        qParams.push('title=' + encodeURIComponent(movie.search_title || movie.original_title));
-                    } else {
+                    var queries = [];
+                    if (movie.kinopoisk_id) queries.push('kinopoisk_id=' + encodeURIComponent(movie.kinopoisk_id));
+                    if (movie.imdb_id) queries.push('imdb_id=' + encodeURIComponent(movie.imdb_id));
+                    if (movie.search_title) queries.push('title=' + encodeURIComponent(movie.search_title));
+                    if (movie.original_title && movie.original_title !== movie.search_title) {
+                        queries.push('title=' + encodeURIComponent(movie.original_title));
+                    }
+                    if (!queries.length) {
                         reject('нет ID или названия');
                         return;
                     }
-                    var searchUrl = 'https://kodik-api.com/search?' + qParams.join('&');
-                    log('Kodik GET ' + searchUrl);
 
-                    network.native(searchUrl, function (raw) {
-                        var data = safeJson(raw);
-                        var results = data && Array.isArray(data.results) ? data.results : [];
-                        var out = [];
+                    function tryQuery(idx) {
+                        if (idx >= queries.length) {
+                            log('Kodik: 0 results across all queries');
+                            resolve([]);
+                            return;
+                        }
+                        var searchUrl = 'https://kodik-api.com/search?token=' + token + '&with_episodes=true&' + queries[idx];
+                        log('Kodik GET ' + searchUrl);
+
+                        network.native(searchUrl, function (raw) {
+                            var data = safeJson(raw);
+                            var results = data && Array.isArray(data.results) ? data.results : [];
+                            log('Kodik search[' + idx + '] results=' + results.length);
+                            if (!results.length) {
+                                tryQuery(idx + 1);
+                                return;
+                            }
+                            var out = [];
                         results.forEach(function (r) {
                             if (!r) return;
                             var tr = (r.translation && r.translation.title) ? r.translation.title : 'Kodik';
@@ -323,11 +340,14 @@
                         });
                         log('Kodik parsed streams: ' + out.length);
                         resolve(out);
-                    }, function (err) {
-                        var eStr = formatErr(err);
-                        log('Kodik ERR: ' + eStr);
-                        reject(eStr);
-                    });
+                        }, function (err) {
+                            var eStr = formatErr(err);
+                            log('Kodik ERR: ' + eStr);
+                            if (idx + 1 < queries.length) tryQuery(idx + 1);
+                            else reject(eStr);
+                        });
+                    }
+                    tryQuery(0);
                 });
             }
         },
@@ -338,20 +358,29 @@
             animeOnly: true,
             parse: function (movie, network, log) {
                 return new Promise(function (resolve, reject) {
-                    var q = movie.search_title || movie.original_title;
-                    if (!q) {
+                    var titles = [];
+                    if (movie.search_title) titles.push(movie.search_title);
+                    if (movie.original_title && movie.original_title !== movie.search_title) titles.push(movie.original_title);
+                    if (!titles.length) {
                         reject('пустое название');
                         return;
                     }
-                    var searchUrl = 'https://anilibria.top/api/v1/app/search/releases?query=' + encodeURIComponent(q);
-                    log('AniLiberty GET ' + searchUrl);
-
-                    network.native(searchUrl, function (raw) {
-                        var list = safeJson(raw);
-                        if (!Array.isArray(list) || !list.length) {
+                    function tryTitle(idx) {
+                        if (idx >= titles.length) {
+                            log('AniLiberty: 0 results across all titles');
                             resolve([]);
                             return;
                         }
+                        var searchUrl = 'https://anilibria.top/api/v1/app/search/releases?query=' + encodeURIComponent(titles[idx]);
+                        log('AniLiberty GET ' + searchUrl);
+
+                        network.native(searchUrl, function (raw) {
+                            var list = safeJson(raw);
+                            log('AniLiberty search[' + idx + '] count=' + (Array.isArray(list) ? list.length : 'non-array'));
+                            if (!Array.isArray(list) || !list.length) {
+                                tryTitle(idx + 1);
+                                return;
+                            }
                         var targetYear = movie.year ? parseInt(movie.year, 10) : 0;
                         var best = list.find(function (item) {
                             return item && targetYear && item.year === targetYear;
@@ -392,11 +421,14 @@
                             log('AniLiberty release ERR: ' + eStr);
                             reject(eStr);
                         });
-                    }, function (err) {
-                        var eStr = formatErr(err);
-                        log('AniLiberty search ERR: ' + eStr);
-                        reject(eStr);
-                    });
+                        }, function (err) {
+                            var eStr = formatErr(err);
+                            log('AniLiberty search ERR: ' + eStr);
+                            if (idx + 1 < titles.length) tryTitle(idx + 1);
+                            else reject(eStr);
+                        });
+                    }
+                    tryTitle(0);
                 });
             }
         },
@@ -1040,7 +1072,9 @@
                 'Movie: title="' + movie.search_title + '" orig="' + movie.original_title + '" year=' + movie.year + ' serial=' + movie.is_serial + ' id=' + movie.id,
                 'Total items: ' + totalItems,
                 '--- LOG ---'
-            ].concat(state.logs).join('\n');
+            ].concat(state.logs)
+             .concat(GLOBAL_SEARCH_LOGS.length ? ['--- GLOBAL SEARCH ---'].concat(GLOBAL_SEARCH_LOGS) : [])
+             .join('\n');
         }
 
         copyBtnEl.on('hover:enter click', function (e) {
@@ -1727,9 +1761,11 @@
                 }
                 var url = 'http://filmixapp.cyou/api/v2/search?story=' + encodeURIComponent(q) +
                     '&user_dev_apk=2.0.1&user_dev_id=1234567890abcdef&user_dev_name=Android&user_dev_os=14&user_dev_token=&user_dev_vendor=Google';
+                addSearchLog('Search[Filmix] q="' + q + '"');
                 filmixNet.clear();
                 filmixNet.native(url, function (raw) {
                     var list = safeJson(raw);
+                    addSearchLog('Search[Filmix] OK count=' + (Array.isArray(list) ? list.length : 'non-array'));
                     if (!Array.isArray(list) || !list.length) {
                         oncomplite([]);
                         return;
@@ -1749,7 +1785,8 @@
                         };
                     });
                     oncomplite([{ title: 'Filmix', results: cards }]);
-                }, function () {
+                }, function (err) {
+                    addSearchLog('Search[Filmix] ERR: ' + formatErr(err));
                     oncomplite([]);
                 });
             },
@@ -1779,10 +1816,12 @@
                 }
                 var url = 'https://kodik-api.com/search?token=41dd95f84c21719b09d6c71182237a25&title=' +
                     encodeURIComponent(q) + '&with_material_data=true&limit=40';
+                addSearchLog('Search[Kodik] q="' + q + '"');
                 kodikNet.clear();
                 kodikNet.native(url, function (raw) {
                     var data = safeJson(raw);
                     var list = data && Array.isArray(data.results) ? data.results : [];
+                    addSearchLog('Search[Kodik] OK count=' + list.length);
                     if (!list.length) {
                         oncomplite([]);
                         return;
@@ -1812,7 +1851,8 @@
                         });
                     });
                     oncomplite(cards.length ? [{ title: 'Kodik', results: cards.slice(0, 24) }] : []);
-                }, function () {
+                }, function (err) {
+                    addSearchLog('Search[Kodik] ERR: ' + formatErr(err));
                     oncomplite([]);
                 });
             },
