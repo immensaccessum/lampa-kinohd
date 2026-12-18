@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.7';
+    var PLUGIN_VERSION = '1.3.8';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -2103,63 +2103,81 @@
                 clear: function () {}
             };
 
-            function mapAniCard(it) {
-                var title = (it.name && it.name.main) || '';
-                var orig = (it.name && it.name.english) || '';
+            var kodikToken = '41dd95f84c21719b09d6c71182237a25';
+            var kodikNextPages = {};
+
+            function mapKodikCard(it) {
+                var md = it.material_data || {};
                 var yr = it.year ? String(it.year) : '';
-                var poster = (it.poster && it.poster.src) ? ('https://anilibria.top' + it.poster.src) : '';
-                var aniGenres = Array.isArray(it.genres)
-                    ? it.genres.map(function (g) { return { id: g.id || 16, name: g.name || 'Аниме' }; })
-                    : [{ id: 16, name: 'Аниме' }];
+                var isSer = Boolean(it.type && String(it.type).indexOf('serial') !== -1);
+                var isAni = Boolean(it.type && String(it.type).indexOf('anime') !== -1);
+                var kGenres = Array.isArray(md.all_genres)
+                    ? md.all_genres.map(function (g, idx) { return { id: isAni ? 16 : (idx + 1), name: String(g) }; })
+                    : (isAni ? [{ id: 16, name: 'Аниме' }] : []);
+                var kCountries = Array.isArray(md.countries)
+                    ? md.countries.map(function (c) { return { name: String(c) }; })
+                    : [];
                 return {
                     id: it.id,
-                    aniliberty_id: it.id,
-                    source: 'letov_aniliberty',
-                    original_language: 'ja',
-                    title: title,
-                    name: title,
-                    original_title: orig,
-                    original_name: orig,
-                    overview: it.description ? String(it.description) : '',
-                    genres: aniGenres,
-                    production_countries: [{ name: 'Япония' }],
-                    origin_country: ['JP'],
+                    kinopoisk_id: it.kinopoisk_id ? String(it.kinopoisk_id) : '',
+                    imdb_id: it.imdb_id ? String(it.imdb_id) : '',
+                    source: 'letov_kodik',
+                    original_language: isAni ? 'ja' : '',
+                    title: it.title || it.title_orig || '',
+                    name: it.title || it.title_orig || '',
+                    original_title: it.title_orig || '',
+                    original_name: it.title_orig || '',
+                    overview: md.description ? String(md.description) : '',
+                    genres: kGenres,
+                    production_countries: kCountries,
                     release_date: yr ? (yr + '-01-01') : '',
-                    first_air_date: yr ? (yr + '-01-01') : '',
-                    number_of_seasons: 1,
-                    img: poster,
+                    first_air_date: (isSer && yr) ? (yr + '-01-01') : '',
+                    number_of_seasons: isSer ? 1 : 0,
+                    img: md.poster_url || '',
                     poster_path: '',
-                    vote_average: (it.rating && it.rating.average) ? parseFloat(it.rating.average) : 0
+                    vote_average: parseFloat(md.kinopoisk_rating || md.imdb_rating || md.shikimori_rating || 0) || 0
                 };
             }
 
-            function fetchAniList(endpoint, page, onOk, onErr) {
+            function fetchKodikList(queryPart, page, onOk, onErr) {
                 var net = new Lampa.Reguest();
-                var sep = endpoint.indexOf('?') === -1 ? '?' : '&';
-                var url = 'https://anilibria.top/api/v1/' + endpoint + sep + 'page=' + (page || 1) + '&limit=20';
+                var p = page || 1;
+                var url = (p > 1 && kodikNextPages[queryPart + '_' + p])
+                    ? kodikNextPages[queryPart + '_' + p]
+                    : ('https://kodik-api.com/list?token=' + kodikToken + '&with_material_data=true&limit=40&' + queryPart);
                 net.native(url, function (raw) {
                     var json = safeJson(raw);
-                    var arr = Array.isArray(json) ? json : (json && Array.isArray(json.data) ? json.data : []);
-                    var totalPages = (json && json.meta && json.meta.pagination && json.meta.pagination.total_pages)
-                        ? json.meta.pagination.total_pages
-                        : (arr.length >= 20 ? 10 : (page || 1));
+                    var arr = json && Array.isArray(json.results) ? json.results : [];
+                    if (json && json.next_page) {
+                        kodikNextPages[queryPart + '_' + (p + 1)] = json.next_page;
+                    }
+                    var seen = {};
+                    var cards = [];
+                    arr.forEach(function (it) {
+                        if (!it) return;
+                        var dk = it.kinopoisk_id || it.imdb_id || (it.title + '_' + (it.year || ''));
+                        if (seen[dk]) return;
+                        seen[dk] = true;
+                        cards.push(mapKodikCard(it));
+                    });
                     onOk({
-                        results: arr.map(mapAniCard),
-                        page: page || 1,
-                        total_pages: totalPages,
-                        url: endpoint
+                        results: cards,
+                        page: p,
+                        total_pages: (json && json.next_page) ? (p + 5) : p,
+                        url: queryPart
                     });
                 }, function () {
                     if (onErr) onErr();
                 });
             }
 
-            Lampa.Api.sources.letov_aniliberty = {
+            Lampa.Api.sources.letov_kodik = {
                 main: function (params, oncomplite) {
                     var parts = [
-                        { title: 'AniLiberty • Свежие релизы', url: 'anime/releases/latest' },
-                        { title: 'AniLiberty • Популярное', url: 'anime/catalog/releases?f[sorting]=RATING_DESC' },
-                        { title: 'AniLiberty • Онгоинги', url: 'anime/catalog/releases?f[publish_statuses]=IS_ONGOING' }
+                        { title: 'Kodik • Свежие аниме', url: 'types=anime-serial,anime&sort=updated_at' },
+                        { title: 'Kodik • Дорамы и сериалы', url: 'types=foreign-serial&sort=updated_at' },
+                        { title: 'Kodik • Фильмы', url: 'types=foreign-movie,russian-movie&sort=updated_at' },
+                        { title: 'Kodik • Топ аниме', url: 'types=anime-serial,anime&sort=kinopoisk_rating' }
                     ];
                     var status = new Lampa.Status(parts.length);
                     status.onComplite = function (data) {
@@ -2170,7 +2188,7 @@
                                     title: p.title,
                                     results: data[i].results,
                                     url: p.url,
-                                    source: 'letov_aniliberty',
+                                    source: 'letov_kodik',
                                     page: 1,
                                     total_pages: data[i].total_pages
                                 });
@@ -2179,13 +2197,13 @@
                         oncomplite(rows);
                     };
                     parts.forEach(function (p, i) {
-                        fetchAniList(p.url, 1, function (res) { status.append(i, res); }, function () { status.error(); });
+                        fetchKodikList(p.url, 1, function (res) { status.append(i, res); }, function () { status.error(); });
                     });
                 },
                 list: function (params, oncomplite, onerror) {
-                    fetchAniList(params.url || 'anime/catalog/releases?f[sorting]=RATING_DESC', params.page || 1, function (res) {
-                        res.title = params.title || 'AniLiberty';
-                        res.source = 'letov_aniliberty';
+                    fetchKodikList(params.url || 'types=anime-serial,anime&sort=updated_at', params.page || 1, function (res) {
+                        res.title = params.title || 'Kodik';
+                        res.source = 'letov_kodik';
                         oncomplite(res);
                     }, onerror);
                 },
@@ -2198,8 +2216,12 @@
             var addMenuBtns = function () {
                 var list = $('.menu .menu__list').eq(0);
                 if (!list.length) return;
-                if (!list.find('.letovkino-menu-filmix').length) {
-                    var fxItem = $(
+                var anchor = list.find('li[data-action="main"]').first();
+                if (!anchor.length) anchor = list.find('.menu__item').first();
+
+                var fxItem = list.find('.letovkino-menu-filmix');
+                if (!fxItem.length) {
+                    fxItem = $(
                         '<li class="menu__item selector letovkino-menu-filmix">' +
                             '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg></div>' +
                             '<div class="menu__text">Filmix</div>' +
@@ -2214,25 +2236,26 @@
                             page: 1
                         });
                     });
-                    list.append(fxItem);
+                    if (anchor.length) anchor.after(fxItem);
+                    else list.append(fxItem);
                 }
-                if (!list.find('.letovkino-menu-aniliberty').length) {
-                    var aniItem = $(
-                        '<li class="menu__item selector letovkino-menu-aniliberty">' +
+                if (!list.find('.letovkino-menu-kodik').length) {
+                    var kodikItem = $(
+                        '<li class="menu__item selector letovkino-menu-kodik">' +
                             '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg></div>' +
-                            '<div class="menu__text">AniLiberty</div>' +
+                            '<div class="menu__text">Kodik</div>' +
                         '</li>'
                     );
-                    aniItem.on('hover:enter', function () {
+                    kodikItem.on('hover:enter', function () {
                         Lampa.Activity.push({
                             url: '',
-                            title: 'AniLiberty',
+                            title: 'Kodik',
                             component: 'main',
-                            source: 'letov_aniliberty',
+                            source: 'letov_kodik',
                             page: 1
                         });
                     });
-                    list.append(aniItem);
+                    fxItem.after(kodikItem);
                 }
             };
             addMenuBtns();
