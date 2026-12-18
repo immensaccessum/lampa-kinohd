@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.2';
+    var PLUGIN_VERSION = '1.0.3';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -660,6 +660,7 @@
             title: title,
             enabled: true,
             movieOnly: Boolean(opts && opts.movieOnly),
+            apkOnly: Boolean(opts && opts.apkOnly),
             parse: function (movie, network, log) {
                 return new Promise(function (resolve, reject) {
                     var params = [
@@ -810,7 +811,7 @@
 
     // Гибридные источники через Z01 (со ступенчатой задержкой и фоллбэком на s1.z01.online)
     SOURCES.push(
-        createLampacSource('z01_lift', 'Lift (Z01)', 'http://ru.z01.online/lite/lift', 0),
+        createLampacSource('z01_lift', 'Lift (Z01)', 'http://ru.z01.online/lite/lift', 0, { apkOnly: true }),
         createLampacSource('z01_cdnvideohub', 'CDNVideoHub (Z01)', 'http://ru.z01.online/lite/cdnvideohub', 250),
         createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 500),
         createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 750),
@@ -939,8 +940,9 @@
         };
 
         this.startParsing = function () {
+            var isApk = getRchType() === 'apk';
             var activeSources = SOURCES.filter(function (s) {
-                return s.enabled && (!s.movieOnly || !movie.is_serial);
+                return s.enabled && (!s.movieOnly || !movie.is_serial) && (!s.apkOnly || isApk);
             });
             state.pending = 0;
             state.sourceOrder = [];
@@ -1234,7 +1236,7 @@
                         network.native(callUrl, function (rawCall) {
                             var res = safeJson(rawCall);
                             if (!res || !res.url) {
-                                if (Lampa.Noty) Lampa.Noty.show('Ссылка не найдена');
+                                if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
                                 return;
                             }
                             var resolvedVars = [];
@@ -1250,7 +1252,7 @@
                             chooseAndPlay(item);
                         }, function (err) {
                             addLog('CALL ERR: ' + formatErr(err));
-                            if (Lampa.Noty) Lampa.Noty.show('Ошибка получения ссылки');
+                            if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
                         });
                     } else {
                         chooseAndPlay(item);
