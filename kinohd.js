@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.3';
+    var PLUGIN_VERSION = '1.3.4';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -2006,6 +2006,13 @@
             function mapFilmixCard(it) {
                 var yr = it.year ? String(it.year) : '';
                 var isSer = Boolean(it.is_serial);
+                var desc = String(it.short_story || it.description || '').replace(/<[^>]+>/g, '').trim();
+                var fxGenres = Array.isArray(it.categories)
+                    ? it.categories.map(function (g, idx) { return { id: idx + 1, name: String(g) }; })
+                    : [];
+                var fxCountries = Array.isArray(it.countries)
+                    ? it.countries.map(function (c) { return { name: String(c) }; })
+                    : [];
                 return {
                     id: it.id,
                     source: 'letov_filmix',
@@ -2013,6 +2020,9 @@
                     name: it.title || it.original_name || '',
                     original_title: it.original_name || '',
                     original_name: it.original_name || '',
+                    overview: desc,
+                    genres: fxGenres,
+                    production_countries: fxCountries,
                     release_date: yr ? (yr + '-01-01') : '',
                     first_air_date: (isSer && yr) ? (yr + '-01-01') : '',
                     number_of_seasons: isSer ? 1 : 0,
@@ -2087,6 +2097,9 @@
                 var orig = (it.name && it.name.english) || '';
                 var yr = it.year ? String(it.year) : '';
                 var poster = (it.poster && it.poster.src) ? ('https://anilibria.top' + it.poster.src) : '';
+                var aniGenres = Array.isArray(it.genres)
+                    ? it.genres.map(function (g) { return { id: g.id || 16, name: g.name || 'Аниме' }; })
+                    : [{ id: 16, name: 'Аниме' }];
                 return {
                     id: it.id,
                     source: 'letov_aniliberty',
@@ -2094,6 +2107,10 @@
                     name: title,
                     original_title: orig,
                     original_name: orig,
+                    overview: it.description ? String(it.description) : '',
+                    genres: aniGenres,
+                    production_countries: [{ name: 'Япония' }],
+                    origin_country: ['JP'],
                     release_date: yr ? (yr + '-01-01') : '',
                     first_air_date: yr ? (yr + '-01-01') : '',
                     number_of_seasons: 1,
