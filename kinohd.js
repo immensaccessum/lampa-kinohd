@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.8';
+    var PLUGIN_VERSION = '1.1.9';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1065,6 +1065,7 @@
             selectedTranslation: null
         };
         var destroyed = false;
+        var paused = false;
 
         function addLog(line) {
             state.logs.push(line);
@@ -1633,6 +1634,8 @@
         };
 
         this.bindController = function () {
+            var activeCtrl = (Lampa.Controller.enabled && Lampa.Controller.enabled()) ? Lampa.Controller.enabled().name : '';
+            if (paused || (activeCtrl && activeCtrl !== 'content')) return;
             Lampa.Controller.collectionSet(scroll.render());
             var first = scroll.render().find('.selector').first()[0] || false;
             Lampa.Controller.collectionFocus(first, scroll.render());
@@ -1640,6 +1643,7 @@
         };
 
         this.start = function () {
+            paused = false;
             Lampa.Controller.add('content', {
                 toggle: function () {
                     Lampa.Controller.collectionSet(scroll.render());
@@ -1678,7 +1682,9 @@
             Lampa.Controller.toggle('content');
         };
 
-        this.pause = function () {};
+        this.pause = function () {
+            paused = true;
+        };
         this.stop = function () {};
 
         this.render = function () {
