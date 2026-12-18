@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.6';
+    var PLUGIN_VERSION = '1.3.7';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1371,7 +1371,7 @@
                         sub = humanizeError(st.error) + ' • ОК — повторить';
                     }
 
-                    var bg = isFavSrc ? 'rgba(255,200,60,0.22)' : (st.status === 'ok' ? 'rgba(60,180,90,0.2)' : 'rgba(255,255,255,0.07)');
+                    var bg = st.status === 'ok' ? 'rgba(60,180,90,0.2)' : 'rgba(255,255,255,0.07)';
                     var row = $(
                         '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.45em 1em; border-radius: 0.6em; background: ' + bg + ';">' +
                             '<div style="font-size: 1.15em; font-weight: 600;">' + (isFavSrc ? '⭐ ' : '') + badge + ' ' + st.title + (isFavSrc ? ' (последний)' : '') + '</div>' +
@@ -1383,7 +1383,6 @@
                         if (st.status === 'ok' && st.items.length) {
                             state.selectedSourceId = id;
                             state.selectedSeason = null;
-                            setSavedSource(movie, id);
                             self.renderView();
                         } else if (st.status === 'error') {
                             var srcObj = SOURCES.find(function (s) { return s.id === id; });
@@ -1446,7 +1445,7 @@
                 translations.forEach(function (tr) {
                     var isFav = savedVoice && tr === savedVoice;
                     var trRow = $(
-                        '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: ' + (isFav ? 'rgba(255,200,60,0.16)' : 'rgba(255,255,255,0.08)') + ';">' +
+                        '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
                             '<div style="font-size: 1.15em; font-weight: 600;">' + (isFav ? '⭐ ' : '🎙 ') + tr + (isFav ? ' (последняя)' : '') + '</div>' +
                             '<div style="font-size: 0.88em; opacity: 0.75; margin-top: 0.3em;">Серий: ' + trCounts[tr] + '</div>' +
                         '</div>'
@@ -1454,7 +1453,6 @@
                     trRow.on('hover:enter', function () {
                         state.selectedTranslation = tr;
                         state.selectedSeason = null;
-                        setSavedVoice(movie, tr);
                         self.renderView();
                     });
                     trRow.on('hover:focus', function (e) {
@@ -1579,6 +1577,10 @@
                     }
 
                     function startPlay(chosenUrl) {
+                        if (state.selectedSourceId) setSavedSource(movie, state.selectedSourceId);
+                        if (state.selectedTranslation || item.translation) {
+                            setSavedVoice(movie, state.selectedTranslation || item.translation);
+                        }
                         if (item.season || item.episode) setEpisodeWatched(movie, item, true);
                         var playlist = itemsToShow.map(function (el, i) {
                             return buildPlayerItem(el, i === idx ? chosenUrl : el.url);
