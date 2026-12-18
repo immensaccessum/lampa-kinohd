@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.1';
+    var PLUGIN_VERSION = '1.3.2';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1924,6 +1924,66 @@
             }, openFallback);
     }
 
+    function resolveFullCard(card, oncomplite, onerror) {
+        if (!card) {
+            if (onerror) onerror();
+            return;
+        }
+        var fallbackFull = function () {
+            oncomplite({
+                movie: card,
+                persons: { cast: [], crew: [] },
+                simular: { results: [] },
+                recomend: { results: [] },
+                videos: { results: [] }
+            });
+        };
+        if (!Lampa.Api || !Lampa.Api.sources || !Lampa.Api.sources.tmdb || !Lampa.Api.sources.tmdb.search) {
+            fallbackFull();
+            return;
+        }
+        var queries = [];
+        if (card.original_title) queries.push(card.original_title);
+        if (card.title && queries.indexOf(card.title) === -1) queries.push(card.title);
+        if (!queries.length) {
+            fallbackFull();
+            return;
+        }
+        function tryTmdb(idx) {
+            if (idx >= queries.length) {
+                fallbackFull();
+                return;
+            }
+            Lampa.Api.sources.tmdb.search({ query: encodeURIComponent(queries[idx]) }, function (res) {
+                var list = [];
+                if (Array.isArray(res)) {
+                    res.forEach(function (g) {
+                        if (g && Array.isArray(g.results)) list = list.concat(g.results);
+                    });
+                }
+                var targetYear = card.release_date ? String(card.release_date).slice(0, 4) : '';
+                var best = list.find(function (c) {
+                    var cy = String(c.release_date || c.first_air_date || '').slice(0, 4);
+                    return targetYear && cy === targetYear;
+                }) || list[0];
+                if (best && best.id && Lampa.Api.sources.tmdb.full) {
+                    if (card.kinopoisk_id && !best.kinopoisk_id) best.kinopoisk_id = card.kinopoisk_id;
+                    if (card.imdb_id && !best.imdb_id) best.imdb_id = card.imdb_id;
+                    Lampa.Api.sources.tmdb.full({
+                        id: best.id,
+                        method: best.name ? 'tv' : 'movie',
+                        card: best
+                    }, oncomplite, fallbackFull);
+                } else {
+                    tryTmdb(idx + 1);
+                }
+            }, function () {
+                tryTmdb(idx + 1);
+            });
+        }
+        tryTmdb(0);
+    }
+
     function registerMenuFeed() {
         try {
             if (!window.Lampa || !Lampa.Api || !Lampa.Api.sources) return;
@@ -1944,12 +2004,7 @@
                     number_of_seasons: isSer ? 1 : 0,
                     img: it.poster || '',
                     poster_path: '',
-                    vote_average: parseFloat(it.kp_rating || it.imdb_rating || 0) || 0,
-                    params: {
-                        emit: {
-                            onEnter: function (card) { openMovieCard(card); }
-                        }
-                    }
+                    vote_average: parseFloat(it.kp_rating || it.imdb_rating || 0) || 0
                 };
             }
 
@@ -2007,8 +2062,8 @@
                         oncomplite(res);
                     }, onerror);
                 },
-                full: function (params) {
-                    openMovieCard(params && params.card);
+                full: function (params, oncomplite, onerror) {
+                    resolveFullCard(params && params.card, oncomplite, onerror);
                 },
                 clear: function () {}
             };
@@ -2030,12 +2085,7 @@
                     number_of_seasons: 1,
                     img: poster,
                     poster_path: '',
-                    vote_average: (it.rating && it.rating.average) ? parseFloat(it.rating.average) : 0,
-                    params: {
-                        emit: {
-                            onEnter: function (card) { openMovieCard(card); }
-                        }
-                    }
+                    vote_average: (it.rating && it.rating.average) ? parseFloat(it.rating.average) : 0
                 };
             }
 
@@ -2095,8 +2145,8 @@
                         oncomplite(res);
                     }, onerror);
                 },
-                full: function (params) {
-                    openMovieCard(params && params.card);
+                full: function (params, oncomplite, onerror) {
+                    resolveFullCard(params && params.card, oncomplite, onerror);
                 },
                 clear: function () {}
             };
