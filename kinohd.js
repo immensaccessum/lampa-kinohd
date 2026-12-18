@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.5';
+    var PLUGIN_VERSION = '1.0.6';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -249,6 +249,85 @@
                         log('Collaps ERR: ' + eStr);
                         reject(eStr);
                     }, false, { dataType: 'text' });
+                });
+            }
+        },
+        {
+            id: 'kodik',
+            title: 'Kodik',
+            enabled: true,
+            apkOnly: true,
+            parse: function (movie, network, log) {
+                return new Promise(function (resolve, reject) {
+                    var token = '41dd95f84c21719b09d6c71182237a25';
+                    var qParams = ['token=' + token, 'with_episodes=true'];
+                    if (movie.kinopoisk_id) {
+                        qParams.push('kinopoisk_id=' + encodeURIComponent(movie.kinopoisk_id));
+                    } else if (movie.imdb_id) {
+                        qParams.push('imdb_id=' + encodeURIComponent(movie.imdb_id));
+                    } else if (movie.search_title || movie.original_title) {
+                        qParams.push('title=' + encodeURIComponent(movie.search_title || movie.original_title));
+                    } else {
+                        reject('нет ID или названия');
+                        return;
+                    }
+                    var searchUrl = 'https://kodik-api.com/search?' + qParams.join('&');
+                    log('Kodik GET ' + searchUrl);
+
+                    network.native(searchUrl, function (raw) {
+                        var data = safeJson(raw);
+                        var results = data && Array.isArray(data.results) ? data.results : [];
+                        var out = [];
+                        results.forEach(function (r) {
+                            if (!r) return;
+                            var tr = (r.translation && r.translation.title) ? r.translation.title : 'Kodik';
+                            var qLabel = r.quality || '720p';
+                            if (r.seasons && typeof r.seasons === 'object') {
+                                Object.keys(r.seasons).sort(function (a, b) {
+                                    return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0);
+                                }).forEach(function (sKey) {
+                                    var sObj = r.seasons[sKey];
+                                    var eps = sObj && sObj.episodes ? sObj.episodes : null;
+                                    if (!eps) return;
+                                    Object.keys(eps).sort(function (a, b) {
+                                        return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0);
+                                    }).forEach(function (eKey) {
+                                        var epLink = eps[eKey];
+                                        if (!epLink) return;
+                                        if (epLink.indexOf('//') === 0) epLink = 'https:' + epLink;
+                                        out.push({
+                                            title: 'Серия ' + eKey,
+                                            season: parseInt(sKey, 10) || 1,
+                                            episode: parseInt(eKey, 10) || 0,
+                                            quality: qLabel,
+                                            translation: tr,
+                                            url: epLink,
+                                            isKodik: true,
+                                            subtitles: []
+                                        });
+                                    });
+                                });
+                            } else if (r.link) {
+                                var mLink = r.link.indexOf('//') === 0 ? ('https:' + r.link) : r.link;
+                                out.push({
+                                    title: r.title || movie.search_title,
+                                    season: 0,
+                                    episode: 0,
+                                    quality: qLabel,
+                                    translation: tr,
+                                    url: mLink,
+                                    isKodik: true,
+                                    subtitles: []
+                                });
+                            }
+                        });
+                        log('Kodik parsed streams: ' + out.length);
+                        resolve(out);
+                    }, function (err) {
+                        var eStr = formatErr(err);
+                        log('Kodik ERR: ' + eStr);
+                        reject(eStr);
+                    });
                 });
             }
         },
@@ -1334,6 +1413,99 @@
                         }, function (err) {
                             addLog('CALL ERR: ' + formatErr(err));
                             if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                        });
+                    } else if (item.isKodik) {
+                        var plink = item.url;
+                        if (Lampa.Noty) Lampa.Noty.show('Получение ссылки Kodik...');
+                        addLog('KODIK HTML: ' + plink);
+                        network.native(plink, function (htmlStr) {
+                            var txt = typeof htmlStr === 'string' ? htmlStr : '';
+                            function grab(name) {
+                                var m = txt.match(new RegExp('var\\s+' + name + '\\s*=\\s*[\'"]([^\'"]*)[\'"]'));
+                                if (!m) m = txt.match(new RegExp(name + '\\s*:\\s*[\'"]([^\'"]*)[\'"]'));
+                                return m ? m[1] : '';
+                            }
+                            var um = plink.match(/\/(video|seria|serial)\/(\d+)\/([a-f0-9]+)/);
+                            if (!um) {
+                                if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                return;
+                            }
+                            var postData = [
+                                'd=' + encodeURIComponent(grab('domain') || 'kodikplayer.com'),
+                                'd_sign=' + encodeURIComponent(grab('d_sign')),
+                                'pd=' + encodeURIComponent(grab('pd') || 'kodikplayer.com'),
+                                'pd_sign=' + encodeURIComponent(grab('pd_sign')),
+                                'ref=' + encodeURIComponent(grab('ref')),
+                                'ref_sign=' + encodeURIComponent(grab('ref_sign')),
+                                'bad_user=false',
+                                'cdn_is_working=true',
+                                'type=' + encodeURIComponent(um[1]),
+                                'id=' + encodeURIComponent(um[2]),
+                                'hash=' + encodeURIComponent(um[3]),
+                                'info=%7B%7D'
+                            ].join('&');
+                            addLog('KODIK POST https://kodikres.com/ftor');
+                            network.native('https://kodikres.com/ftor', function (rawFtor) {
+                                var res = safeJson(rawFtor);
+                                var links = res && res.links ? res.links : null;
+                                if (!links) {
+                                    if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                    return;
+                                }
+                                function decodeKodik(s) {
+                                    if (!s || s.indexOf('http') === 0 || s.indexOf('//') === 0) {
+                                        return s && s.indexOf('//') === 0 ? ('https:' + s) : s;
+                                    }
+                                    var rotated = '';
+                                    for (var i = 0; i < s.length; i++) {
+                                        var c = s.charCodeAt(i);
+                                        if (c >= 65 && c <= 90) rotated += String.fromCharCode(((c - 65 + 18) % 26) + 65);
+                                        else if (c >= 97 && c <= 122) rotated += String.fromCharCode(((c - 97 + 18) % 26) + 97);
+                                        else rotated += s.charAt(i);
+                                    }
+                                    while (rotated.length % 4 !== 0) rotated += '=';
+                                    try {
+                                        var dec = atob(rotated);
+                                        return dec.indexOf('//') === 0 ? ('https:' + dec) : dec;
+                                    } catch (e) {
+                                        return '';
+                                    }
+                                }
+                                var kVars = [];
+                                Object.keys(links).sort(function (a, b) {
+                                    return (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0);
+                                }).forEach(function (qk) {
+                                    var arr = links[qk];
+                                    if (Array.isArray(arr) && arr[0] && arr[0].src) {
+                                        var u = decodeKodik(arr[0].src);
+                                        if (u) kVars.push({ quality: qk + 'p', url: u });
+                                    }
+                                });
+                                if (!kVars.length) {
+                                    if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                    return;
+                                }
+                                item.url = kVars[0].url;
+                                item.qualities = kVars.length > 1 ? kVars : null;
+                                item.isKodik = false;
+                                chooseAndPlay(item);
+                            }, function (err) {
+                                addLog('KODIK FTOR ERR: ' + formatErr(err));
+                                if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                            }, postData, {
+                                headers: {
+                                    'Referer': plink,
+                                    'Origin': 'https://kodikres.com',
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                    'Content-Type': 'application/x-www-form-urlencoded'
+                                }
+                            });
+                        }, function (err) {
+                            addLog('KODIK HTML ERR: ' + formatErr(err));
+                            if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                        }, false, {
+                            dataType: 'text',
+                            headers: { 'Referer': 'https://kodikplayer.com/' }
                         });
                     } else {
                         chooseAndPlay(item);
