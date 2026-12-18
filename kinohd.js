@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.13';
+    var PLUGIN_VERSION = '1.3.14';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1719,6 +1719,11 @@
                             setSavedVoice(movie, state.selectedTranslation || item.translation);
                         }
                         if (item.season || item.episode) setEpisodeWatched(movie, item, true);
+                        try {
+                            if (Lampa.Favorite && Lampa.Favorite.add && movie.raw && movie.raw.id) {
+                                Lampa.Favorite.add('history', movie.raw);
+                            }
+                        } catch (e) {}
                         var playlist = itemsToShow.map(function (el, i) {
                             return buildPlayerItem(el, i === idx ? chosenUrl : el.url, i === idx);
                         });
