@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.2';
+    var PLUGIN_VERSION = '1.3.3';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1930,8 +1930,22 @@
             return;
         }
         var fallbackFull = function () {
+            var safeMovie = $.extend({
+                overview: '',
+                tagline: '',
+                backdrop_path: '',
+                poster_path: '',
+                production_countries: [],
+                origin_country: [],
+                genres: [],
+                spoken_languages: [],
+                seasons: [],
+                vote_average: 0,
+                vote_count: 0,
+                runtime: 0
+            }, card);
             oncomplite({
-                movie: card,
+                movie: safeMovie,
                 persons: { cast: [], crew: [] },
                 simular: { results: [] },
                 recomend: { results: [] },
