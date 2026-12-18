@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.4';
+    var PLUGIN_VERSION = '1.3.5';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1936,10 +1936,17 @@
                 backdrop_path: '',
                 poster_path: '',
                 production_countries: [],
+                production_companies: [],
+                networks: [],
+                created_by: [],
                 origin_country: [],
                 genres: [],
                 spoken_languages: [],
                 seasons: [],
+                keywords: { results: [], keywords: [] },
+                budget: 0,
+                revenue: 0,
+                status: '',
                 vote_average: 0,
                 vote_count: 0,
                 runtime: 0
