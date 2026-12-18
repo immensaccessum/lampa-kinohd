@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.9';
+    var PLUGIN_VERSION = '1.3.10';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -2216,12 +2216,8 @@
             var addMenuBtns = function () {
                 var list = $('.menu .menu__list').eq(0);
                 if (!list.length) return;
-                var anchor = list.find('li[data-action="main"]').first();
-                if (!anchor.length) anchor = list.find('.menu__item').first();
-
-                var fxItem = list.find('.letovkino-menu-filmix');
-                if (!fxItem.length) {
-                    fxItem = $(
+                if (!list.find('.letovkino-menu-filmix').length) {
+                    var fxItem = $(
                         '<li class="menu__item selector letovkino-menu-filmix">' +
                             '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg></div>' +
                             '<div class="menu__text">Filmix</div>' +
@@ -2236,10 +2232,10 @@
                             page: 1
                         });
                     });
+                    list.append(fxItem);
                 }
-                var kodikItem = list.find('.letovkino-menu-kodik');
-                if (!kodikItem.length) {
-                    kodikItem = $(
+                if (!list.find('.letovkino-menu-kodik').length) {
+                    var kodikItem = $(
                         '<li class="menu__item selector letovkino-menu-kodik">' +
                             '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg></div>' +
                             '<div class="menu__text">Kodik</div>' +
@@ -2254,17 +2250,11 @@
                             page: 1
                         });
                     });
-                }
-                if (anchor.length) {
-                    anchor.after(fxItem);
-                    fxItem.after(kodikItem);
-                } else {
-                    list.append(fxItem).append(kodikItem);
+                    list.append(kodikItem);
                 }
             };
             addMenuBtns();
             setTimeout(addMenuBtns, 1500);
-            setTimeout(addMenuBtns, 3000);
         } catch (e) {}
     }
 
