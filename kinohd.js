@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.4';
+    var PLUGIN_VERSION = '1.0.5';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -253,9 +253,79 @@
             }
         },
         {
+            id: 'aniliberty',
+            title: 'AniLiberty',
+            enabled: true,
+            animeOnly: true,
+            parse: function (movie, network, log) {
+                return new Promise(function (resolve, reject) {
+                    var q = movie.search_title || movie.original_title;
+                    if (!q) {
+                        reject('пустое название');
+                        return;
+                    }
+                    var searchUrl = 'https://anilibria.top/api/v1/app/search/releases?query=' + encodeURIComponent(q);
+                    log('AniLiberty GET ' + searchUrl);
+
+                    network.native(searchUrl, function (raw) {
+                        var list = safeJson(raw);
+                        if (!Array.isArray(list) || !list.length) {
+                            resolve([]);
+                            return;
+                        }
+                        var targetYear = movie.year ? parseInt(movie.year, 10) : 0;
+                        var best = list.find(function (item) {
+                            return item && targetYear && item.year === targetYear;
+                        }) || list[0];
+                        if (!best || !best.id) {
+                            resolve([]);
+                            return;
+                        }
+                        var relUrl = 'https://anilibria.top/api/v1/anime/releases/' + best.id;
+                        log('AniLiberty GET ' + relUrl);
+                        network.native(relUrl, function (relRaw) {
+                            var rel = safeJson(relRaw);
+                            var eps = rel && Array.isArray(rel.episodes) ? rel.episodes : [];
+                            var out = [];
+                            eps.forEach(function (ep, idx) {
+                                if (!ep) return;
+                                var variants = [];
+                                if (ep.hls_1080) variants.push({ quality: '1080p', url: ep.hls_1080 });
+                                if (ep.hls_720) variants.push({ quality: '720p', url: ep.hls_720 });
+                                if (ep.hls_480) variants.push({ quality: '480p', url: ep.hls_480 });
+                                if (!variants.length) return;
+                                var epNum = ep.ordinal || (idx + 1);
+                                out.push({
+                                    title: ep.name ? ('Серия ' + epNum + ' — ' + ep.name) : ('Серия ' + epNum),
+                                    season: movie.is_serial ? 1 : 0,
+                                    episode: movie.is_serial ? epNum : 0,
+                                    quality: variants.map(function (v) { return v.quality; }).join(' / '),
+                                    translation: 'AniLiberty',
+                                    url: variants[0].url,
+                                    qualities: variants.length > 1 ? variants : null,
+                                    subtitles: []
+                                });
+                            });
+                            log('AniLiberty parsed streams: ' + out.length);
+                            resolve(out);
+                        }, function (err) {
+                            var eStr = formatErr(err);
+                            log('AniLiberty release ERR: ' + eStr);
+                            reject(eStr);
+                        });
+                    }, function (err) {
+                        var eStr = formatErr(err);
+                        log('AniLiberty search ERR: ' + eStr);
+                        reject(eStr);
+                    });
+                });
+            }
+        },
+        {
             id: 'animevost',
             title: 'Animevost',
             enabled: true,
+            animeOnly: true,
             parse: function (movie, network, log) {
                 return new Promise(function (resolve, reject) {
                     var q = movie.search_title || movie.original_title;
@@ -826,6 +896,13 @@
         var releaseDate = movie.release_date || movie.first_air_date || '';
         var year = releaseDate ? String(releaseDate).slice(0, 4) : '';
         var isSerial = Boolean(movie.number_of_seasons || movie.first_air_date);
+        var isAnime = movie.original_language === 'ja' || (
+            Array.isArray(movie.genres) && movie.genres.some(function (g) {
+                return g && (g.id === 16 || /аним|anime|мульт/i.test(String(g.name || '')));
+            })
+        ) || (
+            Array.isArray(movie.genre_ids) && movie.genre_ids.indexOf(16) !== -1
+        );
 
         return {
             raw: movie,
@@ -835,7 +912,8 @@
             search_title: movie.title || movie.name || '',
             original_title: movie.original_title || movie.original_name || '',
             year: year,
-            is_serial: isSerial
+            is_serial: isSerial,
+            is_anime: isAnime
         };
     }
 
@@ -942,7 +1020,10 @@
         this.startParsing = function () {
             var isApk = getRchType() === 'apk';
             var activeSources = SOURCES.filter(function (s) {
-                return s.enabled && (!s.movieOnly || !movie.is_serial) && (!s.apkOnly || isApk);
+                return s.enabled &&
+                    (!s.movieOnly || !movie.is_serial) &&
+                    (!s.apkOnly || isApk) &&
+                    (!s.animeOnly || movie.is_anime);
             });
             state.pending = 0;
             state.sourceOrder = [];
