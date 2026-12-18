@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.6';
+    var PLUGIN_VERSION = '1.1.7';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1691,8 +1691,14 @@
     function addButtonToCard(e) {
         if (e.type !== 'complite') return;
 
-        var container = e.object.activity.render().find('.full-start-new__buttons, .full-start__buttons').first();
-        if (!container.length || container.find('.button--kino').length) return;
+        var render = e.object.activity.render();
+        if (render.find('.button--kino').length) return;
+        var drawerContainer = render.find('.buttons--container').first();
+        var torrentBtn = render.find('.view--torrent').first();
+        var container = drawerContainer.length
+            ? drawerContainer
+            : render.find('.full-start-new__buttons, .full-start__buttons').first();
+        if (!container.length && !torrentBtn.length) return;
 
         var btn = $(
             '<div class="full-start__button selector view--online button--kino">' +
@@ -1713,7 +1719,13 @@
             });
         });
 
-        container.append(btn);
+        if (drawerContainer.length) {
+            drawerContainer.prepend(btn);
+        } else if (torrentBtn.length) {
+            torrentBtn.before(btn);
+        } else {
+            container.append(btn);
+        }
     }
 
     function injectStyles() {
@@ -1915,7 +1927,7 @@
         });
 
         // Скрываем лишние вкладки поиска (CUB и AI ассистент)
-        var unwantedRe = /^(cub|ai(\s|$)|ии(\s|$))/i;
+        var unwantedRe = /^(cub|ai([\s\-]|$)|ии([\s\-]|$))/i;
         function pruneUnwantedSearchTabs() {
             try {
                 $('.search .selector, .search-sources .selector, .search-box__tabs .selector, .search-source__tab').each(function () {
