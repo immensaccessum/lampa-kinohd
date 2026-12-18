@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.8';
+    var PLUGIN_VERSION = '1.3.9';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -2236,11 +2236,10 @@
                             page: 1
                         });
                     });
-                    if (anchor.length) anchor.after(fxItem);
-                    else list.append(fxItem);
                 }
-                if (!list.find('.letovkino-menu-kodik').length) {
-                    var kodikItem = $(
+                var kodikItem = list.find('.letovkino-menu-kodik');
+                if (!kodikItem.length) {
+                    kodikItem = $(
                         '<li class="menu__item selector letovkino-menu-kodik">' +
                             '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg></div>' +
                             '<div class="menu__text">Kodik</div>' +
@@ -2255,11 +2254,17 @@
                             page: 1
                         });
                     });
+                }
+                if (anchor.length) {
+                    anchor.after(fxItem);
                     fxItem.after(kodikItem);
+                } else {
+                    list.append(fxItem).append(kodikItem);
                 }
             };
             addMenuBtns();
             setTimeout(addMenuBtns, 1500);
+            setTimeout(addMenuBtns, 3000);
         } catch (e) {}
     }
 
