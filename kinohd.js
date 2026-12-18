@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.0';
+    var PLUGIN_VERSION = '1.3.1';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -74,6 +74,25 @@
             if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
             map[mid] = String(voice);
             Lampa.Storage.set('letovkino_voices', map);
+        } catch (e) {}
+    }
+
+    function getSavedSource(movie) {
+        try {
+            var map = Lampa.Storage.get('letovkino_sources', {});
+            var mid = String(movie.kinopoisk_id || movie.imdb_id || movie.id || '');
+            return (map && mid && map[mid]) ? String(map[mid]) : '';
+        } catch (e) { return ''; }
+    }
+
+    function setSavedSource(movie, srcId) {
+        try {
+            var mid = String(movie.kinopoisk_id || movie.imdb_id || movie.id || '');
+            if (!mid || !srcId) return;
+            var map = Lampa.Storage.get('letovkino_sources', {});
+            if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
+            map[mid] = String(srcId);
+            Lampa.Storage.set('letovkino_sources', map);
         } catch (e) {}
     }
     var GLOBAL_SEARCH_LOGS = [];
@@ -1323,13 +1342,20 @@
             // Уровень 1: Список источников (сначала найденные ✅, затем ⏳, внизу ❌)
             if (state.selectedSourceId === null) {
                 var rank = { ok: 0, loading: 1, error: 2 };
+                var favSrc = getSavedSource(movie);
                 var sortedOrder = state.sourceOrder.slice().sort(function (a, b) {
                     var ra = rank[state.sourceState[a].status];
                     var rb = rank[state.sourceState[b].status];
-                    return ra - rb;
+                    if (ra !== rb) return ra - rb;
+                    if (favSrc) {
+                        if (a === favSrc && b !== favSrc) return -1;
+                        if (b === favSrc && a !== favSrc) return 1;
+                    }
+                    return 0;
                 });
                 sortedOrder.forEach(function (id) {
                     var st = state.sourceState[id];
+                    var isFavSrc = favSrc && id === favSrc;
                     var badge = st.status === 'loading' ? '⏳' : (st.status === 'ok' ? '✅' : '❌');
                     var sub = '';
                     if (st.status === 'loading') {
@@ -1343,10 +1369,10 @@
                         sub = humanizeError(st.error) + ' • ОК — повторить';
                     }
 
-                    var bg = st.status === 'ok' ? 'rgba(60,180,90,0.2)' : 'rgba(255,255,255,0.07)';
+                    var bg = isFavSrc ? 'rgba(255,200,60,0.22)' : (st.status === 'ok' ? 'rgba(60,180,90,0.2)' : 'rgba(255,255,255,0.07)');
                     var row = $(
                         '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.45em 1em; border-radius: 0.6em; background: ' + bg + ';">' +
-                            '<div style="font-size: 1.15em; font-weight: 600;">' + badge + ' ' + st.title + '</div>' +
+                            '<div style="font-size: 1.15em; font-weight: 600;">' + (isFavSrc ? '⭐ ' : '') + badge + ' ' + st.title + (isFavSrc ? ' (последний)' : '') + '</div>' +
                             '<div style="font-size: 0.9em; opacity: 0.8; margin-top: 0.25em;">' + sub + '</div>' +
                         '</div>'
                     );
@@ -1355,6 +1381,7 @@
                         if (st.status === 'ok' && st.items.length) {
                             state.selectedSourceId = id;
                             state.selectedSeason = null;
+                            setSavedSource(movie, id);
                             self.renderView();
                         } else if (st.status === 'error') {
                             var srcObj = SOURCES.find(function (s) { return s.id === id; });
@@ -1897,175 +1924,225 @@
             }, openFallback);
     }
 
-    function LetovFeedComponent() {
-        var self = this;
-        var network = new Lampa.Reguest();
-        var scroll = new Lampa.Scroll({ mask: true, over: true });
-        var html = $('<div class="kino-root"></div>');
-        var topBar = $(
-            '<div class="kino-topbar" style="display: flex; align-items: center; gap: 0.8em; padding: 0.8em 1.5em;">' +
-                '<div class="kino-feed-title" style="font-size: 1.05em; font-weight: 600;"></div>' +
-            '</div>'
-        );
-        var feedTitleEl = topBar.find('.kino-feed-title');
-        var currentFeed = 'filmix';
-        var destroyed = false;
-        var paused = false;
-
-        this.create = function () {
-            html.append(topBar);
-            html.append(scroll.render());
-            this.loadFeed('filmix');
-            return html;
-        };
-
-        this.loadFeed = function (feedType) {
-            currentFeed = feedType;
-            var label = feedType === 'aniliberty'
-                ? 'Лента: AniLiberty — Свежие онгоинги'
-                : 'Лента: Filmix — Новинки';
-            feedTitleEl.text(PLUGIN_NAME + ' • ' + label);
-            scroll.clear();
-            scroll.reset();
-
-            var switchRow = $(
-                '<div class="selector kino-item" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(120,180,255,0.16); font-weight: 600;">' +
-                    (feedType === 'filmix'
-                        ? '🔄 Переключить на ленту: AniLiberty (Онгоинги)'
-                        : '🔄 Переключить на ленту: Filmix (Новинки)') +
-                '</div>'
-            );
-            switchRow.on('hover:enter', function () {
-                self.loadFeed(feedType === 'filmix' ? 'aniliberty' : 'filmix');
-            });
-            switchRow.on('hover:focus', function (e) { scroll.update($(e.target), true); });
-            scroll.append(switchRow);
-
-            var loadingRow = $('<div style="padding: 1.2em 1.5em; opacity: 0.75;">⏳ Загрузка ленты...</div>');
-            scroll.append(loadingRow);
-            self.bindFeedController();
-
-            var url = feedType === 'aniliberty'
-                ? 'https://anilibria.top/api/v1/anime/releases/latest?limit=24'
-                : 'http://filmixapp.cyou/api/v2/catalog?page=1&orderby=date&orderdir=desc&user_dev_apk=2.0.1&user_dev_id=1234567890abcdef&user_dev_name=Android&user_dev_os=14&user_dev_token=&user_dev_vendor=Google';
-
-            network.clear();
-            network.native(url, function (raw) {
-                if (destroyed) return;
-                loadingRow.remove();
-                var list = safeJson(raw);
-                if (!Array.isArray(list) || !list.length) {
-                    scroll.append($('<div style="padding: 1.2em 1.5em; opacity: 0.75;">Ничего не найдено</div>'));
-                    self.bindFeedController();
-                    return;
-                }
-                list.slice(0, 30).forEach(function (it) {
-                    var isAni = feedType === 'aniliberty';
-                    var title = isAni ? ((it.name && it.name.main) || '') : (it.title || it.original_name || '');
-                    var orig = isAni ? ((it.name && it.name.english) || '') : (it.original_name || '');
-                    var yr = it.year ? String(it.year) : '';
-                    var poster = isAni
-                        ? ((it.poster && it.poster.src) ? ('https://anilibria.top' + it.poster.src) : '')
-                        : (it.poster || '');
-                    var isSer = isAni ? true : Boolean(it.is_serial);
-                    var cardObj = {
-                        id: it.id,
-                        title: title,
-                        name: title,
-                        original_title: orig,
-                        release_date: yr ? (yr + '-01-01') : '',
-                        first_air_date: (isSer && yr) ? (yr + '-01-01') : '',
-                        number_of_seasons: isSer ? 1 : 0,
-                        img: poster
-                    };
-                    var row = $(
-                        '<div class="selector kino-item" style="display: flex; align-items: center; gap: 1em; padding: 0.75em 1.2em; margin: 0.35em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
-                            (poster ? '<img src="' + poster + '" style="width: 3.2em; height: 4.6em; object-fit: cover; border-radius: 0.35em; flex-shrink: 0;">' : '') +
-                            '<div style="flex: 1; min-width: 0;">' +
-                                '<div style="font-size: 1.08em; font-weight: 600;">' + title + '</div>' +
-                                '<div style="font-size: 0.85em; opacity: 0.72; margin-top: 0.25em;">' +
-                                    [isAni ? 'AniLiberty' : 'Filmix', yr, orig].filter(Boolean).join(' • ') +
-                                '</div>' +
-                            '</div>' +
-                        '</div>'
-                    );
-                    row.on('hover:enter', function () {
-                        openMovieCard(cardObj);
-                    });
-                    row.on('hover:focus', function (e) { scroll.update($(e.target), true); });
-                    scroll.append(row);
-                });
-                self.bindFeedController();
-            }, function () {
-                if (destroyed) return;
-                loadingRow.text('❌ Не удалось загрузить ленту');
-            });
-        };
-
-        this.bindFeedController = function () {
-            var activeCtrl = (Lampa.Controller.enabled && Lampa.Controller.enabled()) ? Lampa.Controller.enabled().name : '';
-            if (paused || (activeCtrl && activeCtrl !== 'content')) return;
-            Lampa.Controller.collectionSet(scroll.render());
-            var first = scroll.render().find('.selector').first()[0] || false;
-            Lampa.Controller.collectionFocus(first, scroll.render());
-            Lampa.Controller.toggle('content');
-        };
-
-        this.start = function () {
-            paused = false;
-            Lampa.Controller.add('content', {
-                toggle: function () {
-                    Lampa.Controller.collectionSet(scroll.render());
-                    Lampa.Controller.collectionFocus(scroll.render().find('.selector').first()[0] || false, scroll.render());
-                },
-                left: function () { Lampa.Controller.toggle('menu'); },
-                right: function () {},
-                up: function () {
-                    if (Navigator.canmove('up')) Navigator.move('up');
-                    else Lampa.Controller.toggle('head');
-                },
-                down: function () { Navigator.move('down'); },
-                back: function () { Lampa.Activity.backward(); }
-            });
-            Lampa.Controller.toggle('content');
-        };
-
-        this.pause = function () { paused = true; };
-        this.stop = function () {};
-        this.render = function () { return html; };
-        this.destroy = function () {
-            destroyed = true;
-            network.clear();
-            scroll.destroy();
-            html.remove();
-        };
-    }
-
     function registerMenuFeed() {
         try {
-            if (!window.Lampa || !Lampa.Component) return;
-            Lampa.Component.add('letovkino_feed', LetovFeedComponent);
-            var addMenuBtn = function () {
-                var list = $('.menu .menu__list').eq(0);
-                if (!list.length || list.find('.letovkino-menu-btn').length) return;
-                var item = $(
-                    '<li class="menu__item selector letovkino-menu-btn">' +
-                        '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>' +
-                        '<div class="menu__text">Новинки (LetovKino)</div>' +
-                    '</li>'
-                );
-                item.on('hover:enter', function () {
-                    Lampa.Activity.push({
-                        url: '',
-                        title: 'Новинки — ' + PLUGIN_NAME,
-                        component: 'letovkino_feed',
-                        page: 1
+            if (!window.Lampa || !Lampa.Api || !Lampa.Api.sources) return;
+
+            var filmixDev = 'user_dev_apk=2.0.1&user_dev_id=1234567890abcdef&user_dev_name=Android&user_dev_os=14&user_dev_token=&user_dev_vendor=Google';
+            function mapFilmixCard(it) {
+                var yr = it.year ? String(it.year) : '';
+                var isSer = Boolean(it.is_serial);
+                return {
+                    id: it.id,
+                    source: 'letov_filmix',
+                    title: it.title || it.original_name || '',
+                    name: it.title || it.original_name || '',
+                    original_title: it.original_name || '',
+                    original_name: it.original_name || '',
+                    release_date: yr ? (yr + '-01-01') : '',
+                    first_air_date: (isSer && yr) ? (yr + '-01-01') : '',
+                    number_of_seasons: isSer ? 1 : 0,
+                    img: it.poster || '',
+                    poster_path: '',
+                    vote_average: parseFloat(it.kp_rating || it.imdb_rating || 0) || 0,
+                    params: {
+                        emit: {
+                            onEnter: function (card) { openMovieCard(card); }
+                        }
+                    }
+                };
+            }
+
+            function fetchFilmixList(queryPart, page, onOk, onErr) {
+                var net = new Lampa.Reguest();
+                var url = 'http://filmixapp.cyou/api/v2/catalog?page=' + (page || 1) + '&' + queryPart + '&' + filmixDev;
+                net.native(url, function (raw) {
+                    var list = safeJson(raw);
+                    var cards = Array.isArray(list) ? list.map(mapFilmixCard) : [];
+                    onOk({
+                        results: cards,
+                        page: page || 1,
+                        total_pages: cards.length >= 15 ? 20 : (page || 1),
+                        url: queryPart
                     });
+                }, function () {
+                    if (onErr) onErr();
                 });
-                list.append(item);
+            }
+
+            Lampa.Api.sources.letov_filmix = {
+                main: function (params, oncomplite) {
+                    var parts = [
+                        { title: 'Filmix • Новинки', url: 'orderby=date&orderdir=desc' },
+                        { title: 'Filmix • Популярные', url: 'orderby=rating&orderdir=desc' },
+                        { title: 'Filmix • Фильмы', url: 'filter=s0&orderby=date&orderdir=desc' },
+                        { title: 'Filmix • Сериалы', url: 'filter=s7&orderby=date&orderdir=desc' },
+                        { title: 'Filmix • Мультфильмы', url: 'filter=s14&orderby=date&orderdir=desc' }
+                    ];
+                    var status = new Lampa.Status(parts.length);
+                    status.onComplite = function (data) {
+                        var rows = [];
+                        parts.forEach(function (p, i) {
+                            if (data[i] && data[i].results && data[i].results.length) {
+                                rows.push({
+                                    title: p.title,
+                                    results: data[i].results,
+                                    url: p.url,
+                                    source: 'letov_filmix',
+                                    page: 1,
+                                    total_pages: data[i].total_pages
+                                });
+                            }
+                        });
+                        oncomplite(rows);
+                    };
+                    parts.forEach(function (p, i) {
+                        fetchFilmixList(p.url, 1, function (res) { status.append(i, res); }, function () { status.error(); });
+                    });
+                },
+                list: function (params, oncomplite, onerror) {
+                    fetchFilmixList(params.url || 'orderby=date&orderdir=desc', params.page || 1, function (res) {
+                        res.title = params.title || 'Filmix';
+                        res.source = 'letov_filmix';
+                        oncomplite(res);
+                    }, onerror);
+                },
+                full: function (params) {
+                    openMovieCard(params && params.card);
+                },
+                clear: function () {}
             };
-            addMenuBtn();
-            setTimeout(addMenuBtn, 1500);
+
+            function mapAniCard(it) {
+                var title = (it.name && it.name.main) || '';
+                var orig = (it.name && it.name.english) || '';
+                var yr = it.year ? String(it.year) : '';
+                var poster = (it.poster && it.poster.src) ? ('https://anilibria.top' + it.poster.src) : '';
+                return {
+                    id: it.id,
+                    source: 'letov_aniliberty',
+                    title: title,
+                    name: title,
+                    original_title: orig,
+                    original_name: orig,
+                    release_date: yr ? (yr + '-01-01') : '',
+                    first_air_date: yr ? (yr + '-01-01') : '',
+                    number_of_seasons: 1,
+                    img: poster,
+                    poster_path: '',
+                    vote_average: (it.rating && it.rating.average) ? parseFloat(it.rating.average) : 0,
+                    params: {
+                        emit: {
+                            onEnter: function (card) { openMovieCard(card); }
+                        }
+                    }
+                };
+            }
+
+            function fetchAniList(endpoint, page, onOk, onErr) {
+                var net = new Lampa.Reguest();
+                var sep = endpoint.indexOf('?') === -1 ? '?' : '&';
+                var url = 'https://anilibria.top/api/v1/' + endpoint + sep + 'page=' + (page || 1) + '&limit=20';
+                net.native(url, function (raw) {
+                    var json = safeJson(raw);
+                    var arr = Array.isArray(json) ? json : (json && Array.isArray(json.data) ? json.data : []);
+                    var totalPages = (json && json.meta && json.meta.pagination && json.meta.pagination.total_pages)
+                        ? json.meta.pagination.total_pages
+                        : (arr.length >= 20 ? 10 : (page || 1));
+                    onOk({
+                        results: arr.map(mapAniCard),
+                        page: page || 1,
+                        total_pages: totalPages,
+                        url: endpoint
+                    });
+                }, function () {
+                    if (onErr) onErr();
+                });
+            }
+
+            Lampa.Api.sources.letov_aniliberty = {
+                main: function (params, oncomplite) {
+                    var parts = [
+                        { title: 'AniLiberty • Свежие релизы', url: 'anime/releases/latest' },
+                        { title: 'AniLiberty • Популярное', url: 'anime/catalog/releases?f[sorting]=RATING_DESC' },
+                        { title: 'AniLiberty • Онгоинги', url: 'anime/catalog/releases?f[publish_statuses]=IS_ONGOING' }
+                    ];
+                    var status = new Lampa.Status(parts.length);
+                    status.onComplite = function (data) {
+                        var rows = [];
+                        parts.forEach(function (p, i) {
+                            if (data[i] && data[i].results && data[i].results.length) {
+                                rows.push({
+                                    title: p.title,
+                                    results: data[i].results,
+                                    url: p.url,
+                                    source: 'letov_aniliberty',
+                                    page: 1,
+                                    total_pages: data[i].total_pages
+                                });
+                            }
+                        });
+                        oncomplite(rows);
+                    };
+                    parts.forEach(function (p, i) {
+                        fetchAniList(p.url, 1, function (res) { status.append(i, res); }, function () { status.error(); });
+                    });
+                },
+                list: function (params, oncomplite, onerror) {
+                    fetchAniList(params.url || 'anime/catalog/releases?f[sorting]=RATING_DESC', params.page || 1, function (res) {
+                        res.title = params.title || 'AniLiberty';
+                        res.source = 'letov_aniliberty';
+                        oncomplite(res);
+                    }, onerror);
+                },
+                full: function (params) {
+                    openMovieCard(params && params.card);
+                },
+                clear: function () {}
+            };
+
+            var addMenuBtns = function () {
+                var list = $('.menu .menu__list').eq(0);
+                if (!list.length) return;
+                if (!list.find('.letovkino-menu-filmix').length) {
+                    var fxItem = $(
+                        '<li class="menu__item selector letovkino-menu-filmix">' +
+                            '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg></div>' +
+                            '<div class="menu__text">Filmix</div>' +
+                        '</li>'
+                    );
+                    fxItem.on('hover:enter', function () {
+                        Lampa.Activity.push({
+                            url: '',
+                            title: 'Filmix',
+                            component: 'main',
+                            source: 'letov_filmix',
+                            page: 1
+                        });
+                    });
+                    list.append(fxItem);
+                }
+                if (!list.find('.letovkino-menu-aniliberty').length) {
+                    var aniItem = $(
+                        '<li class="menu__item selector letovkino-menu-aniliberty">' +
+                            '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg></div>' +
+                            '<div class="menu__text">AniLiberty</div>' +
+                        '</li>'
+                    );
+                    aniItem.on('hover:enter', function () {
+                        Lampa.Activity.push({
+                            url: '',
+                            title: 'AniLiberty',
+                            component: 'main',
+                            source: 'letov_aniliberty',
+                            page: 1
+                        });
+                    });
+                    list.append(aniItem);
+                }
+            };
+            addMenuBtns();
+            setTimeout(addMenuBtns, 1500);
         } catch (e) {}
     }
 
