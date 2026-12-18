@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.9';
+    var PLUGIN_VERSION = '1.1.0';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -1700,10 +1700,142 @@
         document.head.appendChild(style);
     }
 
+    function registerSearchSources() {
+        if (!window.Lampa || !Lampa.Search || !Lampa.Search.addSource) return;
+
+        function openInKino(element, close) {
+            if (typeof close === 'function') close();
+            if (!element) return;
+            Lampa.Activity.push({
+                url: '',
+                title: PLUGIN_NAME + ' — ' + (element.title || element.name || ''),
+                component: PLUGIN_ID,
+                movie: element,
+                page: 1
+            });
+        }
+
+        // Вкладка поиска: Filmix
+        var filmixNet = new Lampa.Reguest();
+        Lampa.Search.addSource({
+            title: 'Filmix',
+            search: function (params, oncomplite) {
+                var q = (params && params.query ? String(params.query) : '').trim();
+                if (!q) {
+                    oncomplite([]);
+                    return;
+                }
+                var url = 'http://filmixapp.cyou/api/v2/search?story=' + encodeURIComponent(q) +
+                    '&user_dev_apk=2.0.1&user_dev_id=1234567890abcdef&user_dev_name=Android&user_dev_os=14&user_dev_token=&user_dev_vendor=Google';
+                filmixNet.clear();
+                filmixNet.native(url, function (raw) {
+                    var list = safeJson(raw);
+                    if (!Array.isArray(list) || !list.length) {
+                        oncomplite([]);
+                        return;
+                    }
+                    var cards = list.slice(0, 24).map(function (it) {
+                        var yr = it.year ? String(it.year) : '';
+                        return {
+                            id: it.id,
+                            title: it.title || it.original_name || '',
+                            name: it.title || it.original_name || '',
+                            original_title: it.original_name || '',
+                            release_date: yr ? (yr + '-01-01') : '',
+                            first_air_date: (it.is_serial && yr) ? (yr + '-01-01') : '',
+                            number_of_seasons: it.is_serial ? 1 : 0,
+                            img: it.poster || '',
+                            poster_path: ''
+                        };
+                    });
+                    oncomplite([{ title: 'Filmix', results: cards }]);
+                }, function () {
+                    oncomplite([]);
+                });
+            },
+            onCancel: function () {
+                filmixNet.clear();
+            },
+            params: {
+                lazy: true,
+                align_left: true,
+                is_parser: true
+            },
+            onMore: function () {},
+            onSelect: function (params, close) {
+                openInKino(params && params.element, close);
+            }
+        });
+
+        // Вкладка поиска: Kodik
+        var kodikNet = new Lampa.Reguest();
+        Lampa.Search.addSource({
+            title: 'Kodik',
+            search: function (params, oncomplite) {
+                var q = (params && params.query ? String(params.query) : '').trim();
+                if (!q) {
+                    oncomplite([]);
+                    return;
+                }
+                var url = 'https://kodik-api.com/search?token=41dd95f84c21719b09d6c71182237a25&title=' +
+                    encodeURIComponent(q) + '&with_material_data=true&limit=40';
+                kodikNet.clear();
+                kodikNet.native(url, function (raw) {
+                    var data = safeJson(raw);
+                    var list = data && Array.isArray(data.results) ? data.results : [];
+                    if (!list.length) {
+                        oncomplite([]);
+                        return;
+                    }
+                    var seen = {};
+                    var cards = [];
+                    list.forEach(function (it) {
+                        if (!it) return;
+                        var dedupKey = it.kinopoisk_id || it.imdb_id || (it.title + '_' + (it.year || ''));
+                        if (seen[dedupKey]) return;
+                        seen[dedupKey] = true;
+                        var yr = it.year ? String(it.year) : '';
+                        var isSer = Boolean(it.type && String(it.type).indexOf('serial') !== -1);
+                        var poster = (it.material_data && it.material_data.poster_url) ? it.material_data.poster_url : '';
+                        cards.push({
+                            id: it.id,
+                            kinopoisk_id: it.kinopoisk_id ? String(it.kinopoisk_id) : '',
+                            imdb_id: it.imdb_id ? String(it.imdb_id) : '',
+                            title: it.title || it.title_orig || '',
+                            name: it.title || it.title_orig || '',
+                            original_title: it.title_orig || '',
+                            release_date: yr ? (yr + '-01-01') : '',
+                            first_air_date: (isSer && yr) ? (yr + '-01-01') : '',
+                            number_of_seasons: isSer ? 1 : 0,
+                            img: poster,
+                            poster_path: ''
+                        });
+                    });
+                    oncomplite(cards.length ? [{ title: 'Kodik', results: cards.slice(0, 24) }] : []);
+                }, function () {
+                    oncomplite([]);
+                });
+            },
+            onCancel: function () {
+                kodikNet.clear();
+            },
+            params: {
+                lazy: true,
+                align_left: true,
+                is_parser: true
+            },
+            onMore: function () {},
+            onSelect: function (params, close) {
+                openInKino(params && params.element, close);
+            }
+        });
+    }
+
     function init() {
         injectStyles();
         Lampa.Component.add(PLUGIN_ID, KinoComponent);
         Lampa.Listener.follow('full', addButtonToCard);
+        registerSearchSources();
 
         if (Lampa.Manifest && Lampa.Manifest.plugins) {
             Lampa.Manifest.plugins.push({
