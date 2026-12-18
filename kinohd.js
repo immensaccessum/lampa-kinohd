@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.2.2';
+    var PLUGIN_VERSION = '1.3.0';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -20,6 +20,61 @@
             }
         } catch (e) {}
         return defVal;
+    }
+
+    function getWatchedMap() {
+        try {
+            var m = Lampa.Storage.get('letovkino_watched', {});
+            return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
+        } catch (e) { return {}; }
+    }
+
+    function makeEpisodeKey(movie, item) {
+        var mid = movie.kinopoisk_id || movie.imdb_id || movie.id || movie.search_title || 'm';
+        return String(mid) + '_s' + (item.season || 0) + '_e' + (item.episode || 0);
+    }
+
+    function isEpisodeWatched(movie, item) {
+        if (!item || (!item.season && !item.episode)) return false;
+        return Boolean(getWatchedMap()[makeEpisodeKey(movie, item)]);
+    }
+
+    function setEpisodeWatched(movie, item, flag) {
+        if (!item || (!item.season && !item.episode)) return;
+        try {
+            var map = getWatchedMap();
+            var key = makeEpisodeKey(movie, item);
+            if (flag) {
+                map[key] = Date.now();
+                var keys = Object.keys(map);
+                if (keys.length > 800) {
+                    keys.sort(function (a, b) { return (map[a] || 0) - (map[b] || 0); });
+                    keys.slice(0, keys.length - 800).forEach(function (k) { delete map[k]; });
+                }
+            } else {
+                delete map[key];
+            }
+            Lampa.Storage.set('letovkino_watched', map);
+        } catch (e) {}
+    }
+
+    function getSavedVoice(movie) {
+        try {
+            var map = Lampa.Storage.get('letovkino_voices', {});
+            var mid = String(movie.kinopoisk_id || movie.imdb_id || movie.id || '');
+            return (map && mid && map[mid]) ? String(map[mid]) : '';
+        } catch (e) { return ''; }
+    }
+
+    function setSavedVoice(movie, voice) {
+        try {
+            var mid = String(movie.kinopoisk_id || movie.imdb_id || movie.id || '');
+            if (!mid || !voice) return;
+            var map = Lampa.Storage.get('letovkino_voices', {});
+            if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
+            map[mid] = String(voice);
+            Lampa.Storage.set('letovkino_voices', map);
+        } catch (e) {}
     }
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
@@ -862,6 +917,7 @@
             id: id,
             title: title,
             enabled: true,
+            defaultEnabled: !(opts && opts.defaultEnabled === false),
             movieOnly: Boolean(opts && opts.movieOnly),
             apkOnly: Boolean(opts && opts.apkOnly),
             parse: function (movie, network, log) {
@@ -1015,10 +1071,10 @@
     // Гибридные источники через Z01 (со ступенчатой задержкой и фоллбэком на s1.z01.online)
     SOURCES.push(
         createLampacSource('z01_lift', 'Lift (Z01)', 'http://ru.z01.online/lite/lift', 0, { apkOnly: true }),
-        createLampacSource('z01_cdnvideohub', 'CDNVideoHub (Z01)', 'http://ru.z01.online/lite/cdnvideohub', 250),
+        createLampacSource('z01_cdnvideohub', 'CDNVideoHub (Z01)', 'http://ru.z01.online/lite/cdnvideohub', 250, { defaultEnabled: false }),
         createLampacSource('z01_veoveo', 'VeoVeo (Z01)', 'http://ru.z01.online/lite/veoveo', 500),
         createLampacSource('z01_hdvb', 'HDVB (Z01)', 'http://ru.z01.online/lite/hdvb', 750),
-        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 1000)
+        createLampacSource('z01_lordfilm', 'LordFilm (Z01)', 'http://ru.z01.online/lite/lordfilm', 1000, { defaultEnabled: false })
     );
 
     // =========================================================================
@@ -1158,7 +1214,7 @@
             var isApk = getRchType() === 'apk';
             var activeSources = SOURCES.filter(function (s) {
                 return s.enabled &&
-                    getBoolSetting('letovkino_src_' + s.id, true) &&
+                    getBoolSetting('letovkino_src_' + s.id, s.defaultEnabled !== false) &&
                     (!s.movieOnly || !movie.is_serial) &&
                     (!s.apkOnly || isApk) &&
                     (!s.animeOnly || movie.is_anime);
@@ -1353,16 +1409,23 @@
                 });
                 scroll.append(trBackRow);
 
+                var savedVoice = getSavedVoice(movie);
+                if (savedVoice && translations.indexOf(savedVoice) > 0) {
+                    translations = [savedVoice].concat(translations.filter(function (x) { return x !== savedVoice; }));
+                }
+
                 translations.forEach(function (tr) {
+                    var isFav = savedVoice && tr === savedVoice;
                     var trRow = $(
-                        '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
-                            '<div style="font-size: 1.15em; font-weight: 600;">🎙 ' + tr + '</div>' +
+                        '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: ' + (isFav ? 'rgba(255,200,60,0.16)' : 'rgba(255,255,255,0.08)') + ';">' +
+                            '<div style="font-size: 1.15em; font-weight: 600;">' + (isFav ? '⭐ ' : '🎙 ') + tr + (isFav ? ' (последняя)' : '') + '</div>' +
                             '<div style="font-size: 0.88em; opacity: 0.75; margin-top: 0.3em;">Серий: ' + trCounts[tr] + '</div>' +
                         '</div>'
                     );
                     trRow.on('hover:enter', function () {
                         state.selectedTranslation = tr;
                         state.selectedSeason = null;
+                        setSavedVoice(movie, tr);
                         self.renderView();
                     });
                     trRow.on('hover:focus', function (e) {
@@ -1456,14 +1519,23 @@
             scroll.append(backRow);
 
             itemsToShow.forEach(function (item, idx) {
+                var watched = isEpisodeWatched(movie, item);
                 var row = $(
-                    '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
-                        '<div style="font-size: 1.1em; font-weight: 600;">' + (item.title || movie.search_title) + '</div>' +
+                    '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: ' + (watched ? 'rgba(90,210,130,0.13)' : 'rgba(255,255,255,0.08)') + ';">' +
+                        '<div style="font-size: 1.1em; font-weight: 600;">' + (watched ? '✓ ' : '') + (item.title || movie.search_title) + '</div>' +
                         '<div style="font-size: 0.88em; opacity: 0.75; margin-top: 0.3em;">' +
-                            [src.title, item.translation, item.quality].filter(Boolean).join(' • ') +
+                            [src.title, item.translation, item.quality, watched ? 'Просмотрено (удерживать ОК — снять)' : ''].filter(Boolean).join(' • ') +
                         '</div>' +
                     '</div>'
                 );
+
+                row.on('hover:long', function () {
+                    if (!item.season && !item.episode) return;
+                    var nextState = !isEpisodeWatched(movie, item);
+                    setEpisodeWatched(movie, item, nextState);
+                    if (Lampa.Noty) Lampa.Noty.show(nextState ? 'Отмечено как просмотрено' : 'Метка «Просмотрено» снята');
+                    self.renderView();
+                });
 
                 row.on('hover:enter', function () {
                     function buildPlayerItem(el, chosenUrl) {
@@ -1478,12 +1550,14 @@
                     }
 
                     function startPlay(chosenUrl) {
+                        if (item.season || item.episode) setEpisodeWatched(movie, item, true);
                         var playlist = itemsToShow.map(function (el, i) {
                             return buildPlayerItem(el, i === idx ? chosenUrl : el.url);
                         });
                         addLog('PLAY: ' + playlist[idx].url);
                         Lampa.Player.play(playlist[idx]);
                         Lampa.Player.playlist(playlist);
+                        if (item.season || item.episode) self.renderView();
                     }
 
                     function chooseAndPlay(targetItem) {
@@ -1777,12 +1851,7 @@
         document.head.appendChild(style);
     }
 
-    function registerSearchSources() {
-        if (!window.Lampa || !Lampa.Search || !Lampa.Search.addSource) return;
-
-        if (getBoolSetting('letovkino_search_tabs', true)) {
-
-        function openMovieCard(element, close) {
+    function openMovieCard(element, close) {
             if (typeof close === 'function') close();
             if (!element) return;
             var openFallback = function () {
@@ -1826,7 +1895,184 @@
                     openFallback();
                 }
             }, openFallback);
-        }
+    }
+
+    function LetovFeedComponent() {
+        var self = this;
+        var network = new Lampa.Reguest();
+        var scroll = new Lampa.Scroll({ mask: true, over: true });
+        var html = $('<div class="kino-root"></div>');
+        var topBar = $(
+            '<div class="kino-topbar" style="display: flex; align-items: center; gap: 0.8em; padding: 0.8em 1.5em;">' +
+                '<div class="kino-feed-title" style="font-size: 1.05em; font-weight: 600;"></div>' +
+            '</div>'
+        );
+        var feedTitleEl = topBar.find('.kino-feed-title');
+        var currentFeed = 'filmix';
+        var destroyed = false;
+        var paused = false;
+
+        this.create = function () {
+            html.append(topBar);
+            html.append(scroll.render());
+            this.loadFeed('filmix');
+            return html;
+        };
+
+        this.loadFeed = function (feedType) {
+            currentFeed = feedType;
+            var label = feedType === 'aniliberty'
+                ? 'Лента: AniLiberty — Свежие онгоинги'
+                : 'Лента: Filmix — Новинки';
+            feedTitleEl.text(PLUGIN_NAME + ' • ' + label);
+            scroll.clear();
+            scroll.reset();
+
+            var switchRow = $(
+                '<div class="selector kino-item" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(120,180,255,0.16); font-weight: 600;">' +
+                    (feedType === 'filmix'
+                        ? '🔄 Переключить на ленту: AniLiberty (Онгоинги)'
+                        : '🔄 Переключить на ленту: Filmix (Новинки)') +
+                '</div>'
+            );
+            switchRow.on('hover:enter', function () {
+                self.loadFeed(feedType === 'filmix' ? 'aniliberty' : 'filmix');
+            });
+            switchRow.on('hover:focus', function (e) { scroll.update($(e.target), true); });
+            scroll.append(switchRow);
+
+            var loadingRow = $('<div style="padding: 1.2em 1.5em; opacity: 0.75;">⏳ Загрузка ленты...</div>');
+            scroll.append(loadingRow);
+            self.bindFeedController();
+
+            var url = feedType === 'aniliberty'
+                ? 'https://anilibria.top/api/v1/anime/releases/latest?limit=24'
+                : 'http://filmixapp.cyou/api/v2/catalog?page=1&orderby=date&orderdir=desc&user_dev_apk=2.0.1&user_dev_id=1234567890abcdef&user_dev_name=Android&user_dev_os=14&user_dev_token=&user_dev_vendor=Google';
+
+            network.clear();
+            network.native(url, function (raw) {
+                if (destroyed) return;
+                loadingRow.remove();
+                var list = safeJson(raw);
+                if (!Array.isArray(list) || !list.length) {
+                    scroll.append($('<div style="padding: 1.2em 1.5em; opacity: 0.75;">Ничего не найдено</div>'));
+                    self.bindFeedController();
+                    return;
+                }
+                list.slice(0, 30).forEach(function (it) {
+                    var isAni = feedType === 'aniliberty';
+                    var title = isAni ? ((it.name && it.name.main) || '') : (it.title || it.original_name || '');
+                    var orig = isAni ? ((it.name && it.name.english) || '') : (it.original_name || '');
+                    var yr = it.year ? String(it.year) : '';
+                    var poster = isAni
+                        ? ((it.poster && it.poster.src) ? ('https://anilibria.top' + it.poster.src) : '')
+                        : (it.poster || '');
+                    var isSer = isAni ? true : Boolean(it.is_serial);
+                    var cardObj = {
+                        id: it.id,
+                        title: title,
+                        name: title,
+                        original_title: orig,
+                        release_date: yr ? (yr + '-01-01') : '',
+                        first_air_date: (isSer && yr) ? (yr + '-01-01') : '',
+                        number_of_seasons: isSer ? 1 : 0,
+                        img: poster
+                    };
+                    var row = $(
+                        '<div class="selector kino-item" style="display: flex; align-items: center; gap: 1em; padding: 0.75em 1.2em; margin: 0.35em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
+                            (poster ? '<img src="' + poster + '" style="width: 3.2em; height: 4.6em; object-fit: cover; border-radius: 0.35em; flex-shrink: 0;">' : '') +
+                            '<div style="flex: 1; min-width: 0;">' +
+                                '<div style="font-size: 1.08em; font-weight: 600;">' + title + '</div>' +
+                                '<div style="font-size: 0.85em; opacity: 0.72; margin-top: 0.25em;">' +
+                                    [isAni ? 'AniLiberty' : 'Filmix', yr, orig].filter(Boolean).join(' • ') +
+                                '</div>' +
+                            '</div>' +
+                        '</div>'
+                    );
+                    row.on('hover:enter', function () {
+                        openMovieCard(cardObj);
+                    });
+                    row.on('hover:focus', function (e) { scroll.update($(e.target), true); });
+                    scroll.append(row);
+                });
+                self.bindFeedController();
+            }, function () {
+                if (destroyed) return;
+                loadingRow.text('❌ Не удалось загрузить ленту');
+            });
+        };
+
+        this.bindFeedController = function () {
+            var activeCtrl = (Lampa.Controller.enabled && Lampa.Controller.enabled()) ? Lampa.Controller.enabled().name : '';
+            if (paused || (activeCtrl && activeCtrl !== 'content')) return;
+            Lampa.Controller.collectionSet(scroll.render());
+            var first = scroll.render().find('.selector').first()[0] || false;
+            Lampa.Controller.collectionFocus(first, scroll.render());
+            Lampa.Controller.toggle('content');
+        };
+
+        this.start = function () {
+            paused = false;
+            Lampa.Controller.add('content', {
+                toggle: function () {
+                    Lampa.Controller.collectionSet(scroll.render());
+                    Lampa.Controller.collectionFocus(scroll.render().find('.selector').first()[0] || false, scroll.render());
+                },
+                left: function () { Lampa.Controller.toggle('menu'); },
+                right: function () {},
+                up: function () {
+                    if (Navigator.canmove('up')) Navigator.move('up');
+                    else Lampa.Controller.toggle('head');
+                },
+                down: function () { Navigator.move('down'); },
+                back: function () { Lampa.Activity.backward(); }
+            });
+            Lampa.Controller.toggle('content');
+        };
+
+        this.pause = function () { paused = true; };
+        this.stop = function () {};
+        this.render = function () { return html; };
+        this.destroy = function () {
+            destroyed = true;
+            network.clear();
+            scroll.destroy();
+            html.remove();
+        };
+    }
+
+    function registerMenuFeed() {
+        try {
+            if (!window.Lampa || !Lampa.Component) return;
+            Lampa.Component.add('letovkino_feed', LetovFeedComponent);
+            var addMenuBtn = function () {
+                var list = $('.menu .menu__list').eq(0);
+                if (!list.length || list.find('.letovkino-menu-btn').length) return;
+                var item = $(
+                    '<li class="menu__item selector letovkino-menu-btn">' +
+                        '<div class="menu__ico"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>' +
+                        '<div class="menu__text">Новинки (LetovKino)</div>' +
+                    '</li>'
+                );
+                item.on('hover:enter', function () {
+                    Lampa.Activity.push({
+                        url: '',
+                        title: 'Новинки — ' + PLUGIN_NAME,
+                        component: 'letovkino_feed',
+                        page: 1
+                    });
+                });
+                list.append(item);
+            };
+            addMenuBtn();
+            setTimeout(addMenuBtn, 1500);
+        } catch (e) {}
+    }
+
+    function registerSearchSources() {
+        if (!window.Lampa || !Lampa.Search || !Lampa.Search.addSource) return;
+
+        if (getBoolSetting('letovkino_search_tabs', true)) {
 
         function decodeQuery(rawQ) {
             var s = rawQ ? String(rawQ) : '';
@@ -2008,6 +2254,46 @@
 
         Lampa.SettingsApi.addParam({
             component: 'letovkino_settings',
+            param: { type: 'button' },
+            field: { name: '🩺 Проверить источники (v' + PLUGIN_VERSION + ')', description: 'Быстрая проверка доступности серверов Filmix, wtch.ch, Z01, Kodik, AniLiberty' },
+            onChange: function () {
+                if (Lampa.Noty) Lampa.Noty.show('Проверка источников...');
+                var net = new Lampa.Reguest();
+                var checks = [
+                    { name: 'Filmix', url: 'http://filmixapp.cyou/api/v2/catalog?page=1&user_dev_apk=2.0.1&user_dev_id=1234567890abcdef&user_dev_name=Android&user_dev_os=14&user_dev_token=&user_dev_vendor=Google' },
+                    { name: 'wtch.ch (VK / Rutube / Rezka)', url: 'http://wtch.ch/externalids?id=438631&imdb_id=tt1160419&serial=0' },
+                    { name: 'Z01 (ru.z01.online)', url: 'http://ru.z01.online/lite/veoveo?id=438631&imdb_id=tt1160419&kinopoisk_id=409424&serial=0&rjson=true' },
+                    { name: 'Kodik', url: 'https://kodik-api.com/search?token=41dd95f84c21719b09d6c71182237a25&limit=1' },
+                    { name: 'AniLiberty', url: 'https://anilibria.top/api/v1/anime/releases/latest?limit=1' }
+                ];
+                var results = new Array(checks.length);
+                var done = 0;
+                checks.forEach(function (chk, i) {
+                    var t0 = Date.now();
+                    var finished = false;
+                    var finish = function (ok, note) {
+                        if (finished) return;
+                        finished = true;
+                        var ms = Date.now() - t0;
+                        results[i] = { title: (ok ? '✅ ' : '❌ ') + chk.name + ' (' + ms + ' мс' + (note ? ', ' + note : '') + ')' };
+                        done++;
+                        if (done === checks.length && Lampa.Select && Lampa.Select.show) {
+                            Lampa.Select.show({
+                                title: PLUGIN_NAME + ' v' + PLUGIN_VERSION + ' — Статус серверов',
+                                items: results,
+                                onSelect: function () { Lampa.Controller.toggle('settings_component'); },
+                                onBack: function () { Lampa.Controller.toggle('settings_component'); }
+                            });
+                        }
+                    };
+                    setTimeout(function () { finish(false, 'таймаут'); }, 6000);
+                    net.native(chk.url, function () { finish(true, ''); }, function () { finish(false, 'ошибка'); });
+                });
+            }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'letovkino_settings',
             param: { name: 'letovkino_search_tabs', type: 'trigger', default: true },
             field: { name: 'Вкладки Filmix и Kodik в поиске', description: 'Добавлять вкладки в глобальный поиск Lampa (требуется перезапуск)' }
         });
@@ -2027,7 +2313,7 @@
         SOURCES.forEach(function (src) {
             Lampa.SettingsApi.addParam({
                 component: 'letovkino_settings',
-                param: { name: 'letovkino_src_' + src.id, type: 'trigger', default: true },
+                param: { name: 'letovkino_src_' + src.id, type: 'trigger', default: src.defaultEnabled !== false },
                 field: { name: src.title }
             });
         });
@@ -2039,6 +2325,7 @@
         Lampa.Listener.follow('full', addButtonToCard);
         registerSettings();
         registerSearchSources();
+        registerMenuFeed();
 
         if (Lampa.Manifest && Lampa.Manifest.plugins) {
             Lampa.Manifest.plugins.push({
