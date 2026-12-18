@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.4';
+    var PLUGIN_VERSION = '1.1.5';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1913,6 +1913,34 @@
                 openMovieCard(params && params.element, close);
             }
         });
+
+        // Скрываем лишние вкладки поиска (CUB и AI ассистент)
+        var unwantedRe = /^(cub|ai(\s|$)|ии(\s|$))/i;
+        function pruneUnwantedSearchTabs() {
+            try {
+                if (Lampa.Search && Array.isArray(Lampa.Search.sources)) {
+                    for (var i = Lampa.Search.sources.length - 1; i >= 0; i--) {
+                        var s = Lampa.Search.sources[i];
+                        if (s && s.title && unwantedRe.test(String(s.title).trim())) {
+                            Lampa.Search.sources.splice(i, 1);
+                        }
+                    }
+                }
+            } catch (e) {}
+            try {
+                $('.search-sources .selector, .search-box__tabs .selector, .search-source__tab').each(function () {
+                    var txt = $(this).text().trim();
+                    if (unwantedRe.test(txt)) $(this).remove();
+                });
+            } catch (e) {}
+        }
+        pruneUnwantedSearchTabs();
+        if (Lampa.Listener && Lampa.Listener.follow) {
+            Lampa.Listener.follow('search', function () {
+                setTimeout(pruneUnwantedSearchTabs, 50);
+                setTimeout(pruneUnwantedSearchTabs, 250);
+            });
+        }
     }
 
     function init() {
