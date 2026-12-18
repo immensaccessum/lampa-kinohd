@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.1';
+    var PLUGIN_VERSION = '1.1.2';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1190,7 +1190,9 @@
                 network.native(extUrl, function (raw) {
                     var res = safeJson(raw);
                     if (res && typeof res === 'object') {
-                        if (!movie.kinopoisk_id && res.kinopoisk_id) movie.kinopoisk_id = String(res.kinopoisk_id);
+                        if (!movie.kinopoisk_id && res.kinopoisk_id && String(res.kinopoisk_id) !== '0') {
+                            movie.kinopoisk_id = String(res.kinopoisk_id);
+                        }
                         if (!movie.imdb_id && res.imdb_id) movie.imdb_id = String(res.imdb_id);
                         addLog('ExternalIDs OK: kp=' + movie.kinopoisk_id + ', imdb=' + movie.imdb_id);
                     }
@@ -1749,12 +1751,20 @@
             });
         }
 
+        function decodeQuery(rawQ) {
+            var s = rawQ ? String(rawQ) : '';
+            try {
+                if (s.indexOf('%') !== -1) s = decodeURIComponent(s);
+            } catch (e) {}
+            return s.trim();
+        }
+
         // Вкладка поиска: Filmix
         var filmixNet = new Lampa.Reguest();
         Lampa.Search.addSource({
             title: 'Filmix',
             search: function (params, oncomplite) {
-                var q = (params && params.query ? String(params.query) : '').trim();
+                var q = decodeQuery(params && params.query);
                 if (!q) {
                     oncomplite([]);
                     return;
@@ -1809,7 +1819,7 @@
         Lampa.Search.addSource({
             title: 'Kodik',
             search: function (params, oncomplite) {
-                var q = (params && params.query ? String(params.query) : '').trim();
+                var q = decodeQuery(params && params.query);
                 if (!q) {
                     oncomplite([]);
                     return;
