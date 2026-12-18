@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.7';
+    var PLUGIN_VERSION = '1.0.8';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -1177,6 +1177,9 @@
                 if (state.selectedSeason !== null) {
                     text += ' → Сезон ' + state.selectedSeason;
                 }
+                if (state.selectedTranslation !== null) {
+                    text += ' → ' + state.selectedTranslation;
+                }
             } else if (state.pending > 0) {
                 text += ' — поиск по источникам...';
             } else {
@@ -1307,19 +1310,79 @@
             }
 
             // Уровень 3 (серии выбранного сезона) или Уровень 2 (фильм)
-            var backLabel = state.selectedSeason !== null ? '⬅️ Сезоны (' + src.title + ')' : '⬅️ Все источники';
+            var itemsToShow = (state.selectedSeason !== null && seasonsMap[state.selectedSeason])
+                ? seasonsMap[state.selectedSeason]
+                : items;
+
+            // Уровень 2.5: Выбор озвучки (если в сезоне/сериале несколько озвучек)
+            var translations = [];
+            var trCounts = {};
+            itemsToShow.forEach(function (it) {
+                var tr = it.translation || '';
+                if (tr) {
+                    if (translations.indexOf(tr) === -1) translations.push(tr);
+                    trCounts[tr] = (trCounts[tr] || 0) + 1;
+                }
+            });
+            var hasEpisodes = state.selectedSeason !== null || itemsToShow.some(function (it) { return it.episode > 0; });
+            if (hasEpisodes && translations.length > 1 && state.selectedTranslation === null) {
+                var trBackLabel = state.selectedSeason !== null ? '⬅️ Сезоны (' + src.title + ')' : '⬅️ Все источники';
+                var trBackRow = $(
+                    '<div class="selector kino-item" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.14);">' +
+                        '<div style="font-size: 1.05em; font-weight: 600;">' + trBackLabel + '</div>' +
+                    '</div>'
+                );
+                trBackRow.on('hover:enter', function () {
+                    if (state.selectedSeason !== null) {
+                        state.selectedSeason = null;
+                    } else {
+                        state.selectedSourceId = null;
+                    }
+                    self.renderView();
+                });
+                trBackRow.on('hover:focus', function (e) {
+                    scroll.update($(e.target), true);
+                });
+                scroll.append(trBackRow);
+
+                translations.forEach(function (tr) {
+                    var trRow = $(
+                        '<div class="selector kino-item" style="padding: 1em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.08);">' +
+                            '<div style="font-size: 1.15em; font-weight: 600;">🎙 ' + tr + '</div>' +
+                            '<div style="font-size: 0.88em; opacity: 0.75; margin-top: 0.3em;">Серий: ' + trCounts[tr] + '</div>' +
+                        '</div>'
+                    );
+                    trRow.on('hover:enter', function () {
+                        state.selectedTranslation = tr;
+                        self.renderView();
+                    });
+                    trRow.on('hover:focus', function (e) {
+                        scroll.update($(e.target), true);
+                    });
+                    scroll.append(trRow);
+                });
+
+                Lampa.Controller.collectionSet(scroll.render());
+                Lampa.Controller.collectionFocus(false, scroll.render());
+                return;
+            }
+
+            var backLabel = state.selectedTranslation !== null
+                ? '⬅️ Озвучки'
+                : (state.selectedSeason !== null ? '⬅️ Сезоны (' + src.title + ')' : '⬅️ Все источники');
             var backRow = $(
                 '<div class="selector kino-item" style="padding: 0.85em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(255,255,255,0.14);">' +
                     '<div style="font-size: 1.05em; font-weight: 600;">' + backLabel + '</div>' +
                 '</div>'
             );
             backRow.on('hover:enter', function () {
-                if (state.selectedSeason !== null) {
+                if (state.selectedTranslation !== null) {
+                    state.selectedTranslation = null;
+                } else if (state.selectedSeason !== null) {
                     state.selectedSeason = null;
                 } else {
                     state.selectedSourceId = null;
                 }
-                state.selectedTranslation = null;
                 self.renderView();
             });
             backRow.on('hover:focus', function (e) {
@@ -1327,49 +1390,7 @@
             });
             scroll.append(backRow);
 
-            var itemsToShow = (state.selectedSeason !== null && seasonsMap[state.selectedSeason])
-                ? seasonsMap[state.selectedSeason]
-                : items;
-
-            // Если в сезоне/сериале несколько озвучек — группируем по озвучке, чтобы не было дублей серий
-            var translations = [];
-            itemsToShow.forEach(function (it) {
-                var tr = it.translation || '';
-                if (tr && translations.indexOf(tr) === -1) translations.push(tr);
-            });
-            var hasEpisodes = state.selectedSeason !== null || itemsToShow.some(function (it) { return it.episode > 0; });
-            if (hasEpisodes && translations.length > 1) {
-                if (!state.selectedTranslation || translations.indexOf(state.selectedTranslation) === -1) {
-                    state.selectedTranslation = translations[0];
-                }
-                var voiceRow = $(
-                    '<div class="selector kino-item" style="padding: 0.9em 1.5em; margin: 0.4em 1em; border-radius: 0.6em; background: rgba(120,180,255,0.16); font-weight: 600;">' +
-                        '🎙 Озвучка: ' + state.selectedTranslation + ' (всего ' + translations.length + ' — ОК для смены)' +
-                    '</div>'
-                );
-                voiceRow.on('hover:enter', function () {
-                    if (Lampa.Select && Lampa.Select.show) {
-                        Lampa.Select.show({
-                            title: 'Выберите озвучку',
-                            items: translations.map(function (tr) {
-                                return { title: tr, selected: tr === state.selectedTranslation };
-                            }),
-                            onSelect: function (sel) {
-                                state.selectedTranslation = sel.title;
-                                Lampa.Controller.toggle('content');
-                                self.renderView();
-                            },
-                            onBack: function () {
-                                Lampa.Controller.toggle('content');
-                            }
-                        });
-                    }
-                });
-                voiceRow.on('hover:focus', function (e) {
-                    scroll.update($(e.target), true);
-                });
-                scroll.append(voiceRow);
-
+            if (state.selectedTranslation !== null) {
                 itemsToShow = itemsToShow.filter(function (it) {
                     return (it.translation || '') === state.selectedTranslation;
                 });
@@ -1596,7 +1617,10 @@
                     Navigator.move('down');
                 },
                 back: function () {
-                    if (state.selectedSeason !== null) {
+                    if (state.selectedTranslation !== null) {
+                        state.selectedTranslation = null;
+                        self.renderView();
+                    } else if (state.selectedSeason !== null) {
                         state.selectedSeason = null;
                         self.renderView();
                     } else if (state.selectedSourceId !== null) {
