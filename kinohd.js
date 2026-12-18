@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.0.3';
+    var PLUGIN_VERSION = '1.0.4';
 
     var FILMIX_API = 'http://filmixapp.cyou/api/v2';
     var FILMIX_DEV_PARAMS =
@@ -1392,6 +1392,23 @@
                 component: PLUGIN_ID
             });
         }
+
+        try {
+            if (Lampa.Storage && Lampa.Storage.get && Lampa.Storage.set) {
+                var savedPlugins = Lampa.Storage.get('plugins', []);
+                if (Array.isArray(savedPlugins)) {
+                    var changed = false;
+                    savedPlugins.forEach(function (p) {
+                        if (p && typeof p.url === 'string' && !p.name &&
+                            (p.url.indexOf('/kino') !== -1 || p.url.indexOf('kinohd') !== -1)) {
+                            p.name = PLUGIN_NAME;
+                            changed = true;
+                        }
+                    });
+                    if (changed) Lampa.Storage.set('plugins', savedPlugins);
+                }
+            }
+        } catch (e) {}
     }
 
     if (window.appready) {
