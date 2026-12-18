@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.7';
+    var PLUGIN_VERSION = '1.1.8';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -284,11 +284,19 @@
                             return;
                         }
                         var searchUrl = 'https://kodik-api.com/search?token=' + token + '&with_episodes=true&' + queries[idx];
+                        var isTitleSearch = queries[idx].indexOf('title=') === 0;
+                        if (isTitleSearch) searchUrl += '&strict=true';
                         log('Kodik GET ' + searchUrl);
 
                         network.native(searchUrl, function (raw) {
                             var data = safeJson(raw);
                             var results = data && Array.isArray(data.results) ? data.results : [];
+                            if (isTitleSearch && results.length && movie.year) {
+                                var ty = parseInt(movie.year, 10);
+                                results = results.filter(function (r) {
+                                    return r && (!r.year || Math.abs(parseInt(r.year, 10) - ty) <= 1);
+                                });
+                            }
                             log('Kodik search[' + idx + '] results=' + results.length);
                             if (!results.length) {
                                 tryQuery(idx + 1);
