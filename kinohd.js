@@ -6,8 +6,8 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
-    var BUTTON_NAME = 'Онлайн 🖼️';
-    var PLUGIN_VERSION = '1.2.1';
+    var BUTTON_NAME = 'Онлайн ☀️';
+    var PLUGIN_VERSION = '1.2.2';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
