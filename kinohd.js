@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.12';
+    var PLUGIN_VERSION = '1.3.13';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1565,69 +1565,19 @@
                 });
 
                 row.on('hover:enter', function () {
-                    function buildPlayerItem(el, chosenUrl) {
-                        var obj = {
-                            title: el.title || movie.search_title,
-                            url: chosenUrl || el.url
-                        };
-                        if (el.subtitles && el.subtitles.length) {
-                            obj.subtitles = el.subtitles;
-                        }
-                        return obj;
-                    }
-
-                    function startPlay(chosenUrl) {
-                        if (state.selectedSourceId) setSavedSource(movie, state.selectedSourceId);
-                        if (state.selectedTranslation || item.translation) {
-                            setSavedVoice(movie, state.selectedTranslation || item.translation);
-                        }
-                        if (item.season || item.episode) setEpisodeWatched(movie, item, true);
-                        var playlist = itemsToShow.map(function (el, i) {
-                            return buildPlayerItem(el, i === idx ? chosenUrl : el.url);
-                        });
-                        addLog('PLAY: ' + playlist[idx].url);
-                        Lampa.Player.play(playlist[idx]);
-                        Lampa.Player.playlist(playlist);
-                        if (item.season || item.episode) self.renderView();
-                    }
-
-                    function chooseAndPlay(targetItem) {
-                        if (targetItem.qualities && targetItem.qualities.length > 1 && Lampa.Select && Lampa.Select.show) {
-                            Lampa.Select.show({
-                                title: (targetItem.translation || targetItem.title || 'Качество'),
-                                items: targetItem.qualities.map(function (q) {
-                                    return {
-                                        title: q.quality,
-                                        url: q.url
-                                    };
-                                }),
-                                onSelect: function (selected) {
-                                    Lampa.Controller.toggle('content');
-                                    startPlay(selected.url);
-                                },
-                                onBack: function () {
-                                    Lampa.Controller.toggle('content');
-                                }
-                            });
-                        } else {
-                            startPlay(targetItem.url);
-                        }
-                    }
-
-                    if (item.isCall) {
-                        var callUrl = item.url;
+                    function resolveCallItem(target, onOk, onErr) {
+                        var callUrl = target.url;
                         if (callUrl.indexOf('rjson=true') === -1) {
                             callUrl += (callUrl.indexOf('?') === -1 ? '?' : '&') + 'rjson=true';
                         }
                         if (z01RchState.connectionId && callUrl.indexOf('nws_id=') === -1) {
                             callUrl += '&nws_id=' + encodeURIComponent(z01RchState.connectionId);
                         }
-                        if (Lampa.Noty) Lampa.Noty.show('Получение ссылки...');
                         addLog('CALL: ' + callUrl);
                         network.native(callUrl, function (rawCall) {
                             var res = safeJson(rawCall);
                             if (!res || !res.url) {
-                                if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                if (onErr) onErr();
                                 return;
                             }
                             var resolvedVars = [];
@@ -1636,18 +1586,19 @@
                                     if (res.quality[qk]) resolvedVars.push({ quality: qk, url: res.quality[qk] });
                                 });
                             }
-                            item.url = resolvedVars.length ? resolvedVars[0].url : res.url;
-                            item.qualities = resolvedVars.length > 1 ? resolvedVars : null;
-                            if (Array.isArray(res.subtitles) && res.subtitles.length) item.subtitles = res.subtitles;
-                            item.isCall = false;
-                            chooseAndPlay(item);
+                            target.url = resolvedVars.length ? resolvedVars[0].url : res.url;
+                            target.qualities = resolvedVars.length > 1 ? resolvedVars : null;
+                            if (Array.isArray(res.subtitles) && res.subtitles.length) target.subtitles = res.subtitles;
+                            target.isCall = false;
+                            if (onOk) onOk(target);
                         }, function (err) {
                             addLog('CALL ERR: ' + formatErr(err));
-                            if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                            if (onErr) onErr();
                         });
-                    } else if (item.isKodik) {
-                        var plink = item.url;
-                        if (Lampa.Noty) Lampa.Noty.show('Получение ссылки Kodik...');
+                    }
+
+                    function resolveKodikItem(target, onOk, onErr) {
+                        var plink = target.url;
                         addLog('KODIK HTML: ' + plink);
                         network.native(plink, function (htmlStr) {
                             var txt = typeof htmlStr === 'string' ? htmlStr : '';
@@ -1658,7 +1609,7 @@
                             }
                             var um = plink.match(/\/(video|seria|serial)\/(\d+)\/([a-f0-9]+)/);
                             if (!um) {
-                                if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                if (onErr) onErr();
                                 return;
                             }
                             var postData = [
@@ -1680,7 +1631,7 @@
                                 var res = safeJson(rawFtor);
                                 var links = res && res.links ? res.links : null;
                                 if (!links) {
-                                    if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                    if (onErr) onErr();
                                     return;
                                 }
                                 function decodeKodik(s) {
@@ -1713,16 +1664,16 @@
                                     }
                                 });
                                 if (!kVars.length) {
-                                    if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                    if (onErr) onErr();
                                     return;
                                 }
-                                item.url = kVars[0].url;
-                                item.qualities = kVars.length > 1 ? kVars : null;
-                                item.isKodik = false;
-                                chooseAndPlay(item);
+                                target.url = kVars[0].url;
+                                target.qualities = kVars.length > 1 ? kVars : null;
+                                target.isKodik = false;
+                                if (onOk) onOk(target);
                             }, function (err) {
                                 addLog('KODIK FTOR ERR: ' + formatErr(err));
-                                if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                                if (onErr) onErr();
                             }, postData, {
                                 headers: {
                                     'Referer': plink,
@@ -1733,10 +1684,86 @@
                             });
                         }, function (err) {
                             addLog('KODIK HTML ERR: ' + formatErr(err));
-                            if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                            if (onErr) onErr();
                         }, false, {
                             dataType: 'text',
                             headers: { 'Referer': 'https://kodikplayer.com/' }
+                        });
+                    }
+
+                    function buildPlayerItem(el, chosenUrl, isCurrent) {
+                        var obj = {
+                            title: el.title || movie.search_title,
+                            url: (!isCurrent && (el.isCall || el.isKodik))
+                                ? function (call) {
+                                    var onDone = function () {
+                                        if (el.season || el.episode) setEpisodeWatched(movie, el, true);
+                                        addLog('PLAY NEXT: ' + el.url);
+                                        call(el.url);
+                                    };
+                                    var onFail = function () { call(''); };
+                                    if (el.isKodik) resolveKodikItem(el, onDone, onFail);
+                                    else resolveCallItem(el, onDone, onFail);
+                                }
+                                : (chosenUrl || el.url)
+                        };
+                        if (el.subtitles && el.subtitles.length) {
+                            obj.subtitles = el.subtitles;
+                        }
+                        return obj;
+                    }
+
+                    function startPlay(chosenUrl) {
+                        if (state.selectedSourceId) setSavedSource(movie, state.selectedSourceId);
+                        if (state.selectedTranslation || item.translation) {
+                            setSavedVoice(movie, state.selectedTranslation || item.translation);
+                        }
+                        if (item.season || item.episode) setEpisodeWatched(movie, item, true);
+                        var playlist = itemsToShow.map(function (el, i) {
+                            return buildPlayerItem(el, i === idx ? chosenUrl : el.url, i === idx);
+                        });
+                        addLog('PLAY: ' + playlist[idx].url);
+                        Lampa.Player.play(playlist[idx]);
+                        Lampa.Player.playlist(playlist);
+                        if (item.season || item.episode) self.renderView();
+                    }
+
+                    function chooseAndPlay(targetItem) {
+                        if (targetItem.qualities && targetItem.qualities.length > 1 && Lampa.Select && Lampa.Select.show) {
+                            Lampa.Select.show({
+                                title: (targetItem.translation || targetItem.title || 'Качество'),
+                                items: targetItem.qualities.map(function (q) {
+                                    return {
+                                        title: q.quality,
+                                        url: q.url
+                                    };
+                                }),
+                                onSelect: function (selected) {
+                                    Lampa.Controller.toggle('content');
+                                    startPlay(selected.url);
+                                },
+                                onBack: function () {
+                                    Lampa.Controller.toggle('content');
+                                }
+                            });
+                        } else {
+                            startPlay(targetItem.url);
+                        }
+                    }
+
+                    if (item.isCall) {
+                        if (Lampa.Noty) Lampa.Noty.show('Получение ссылки...');
+                        resolveCallItem(item, function () {
+                            chooseAndPlay(item);
+                        }, function () {
+                            if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
+                        });
+                    } else if (item.isKodik) {
+                        if (Lampa.Noty) Lampa.Noty.show('Получение ссылки Kodik...');
+                        resolveKodikItem(item, function () {
+                            chooseAndPlay(item);
+                        }, function () {
+                            if (Lampa.Noty) Lampa.Noty.show('Источник не отдал видео — выберите другой');
                         });
                     } else {
                         chooseAndPlay(item);
