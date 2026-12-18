@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.2';
+    var PLUGIN_VERSION = '1.1.3';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1739,16 +1739,50 @@
     function registerSearchSources() {
         if (!window.Lampa || !Lampa.Search || !Lampa.Search.addSource) return;
 
-        function openInKino(element, close) {
+        function openMovieCard(element, close) {
             if (typeof close === 'function') close();
             if (!element) return;
-            Lampa.Activity.push({
-                url: '',
-                title: PLUGIN_NAME + ' — ' + (element.title || element.name || ''),
-                component: PLUGIN_ID,
-                movie: element,
-                page: 1
-            });
+            var openFallback = function () {
+                Lampa.Activity.push({
+                    url: '',
+                    title: PLUGIN_NAME + ' — ' + (element.title || element.name || ''),
+                    component: PLUGIN_ID,
+                    movie: element,
+                    page: 1
+                });
+            };
+            var q = element.original_title || element.title || element.name || '';
+            if (!q || !Lampa.Api || !Lampa.Api.sources || !Lampa.Api.sources.tmdb || !Lampa.Api.sources.tmdb.search) {
+                openFallback();
+                return;
+            }
+            Lampa.Api.sources.tmdb.search({ query: encodeURIComponent(q) }, function (res) {
+                var list = [];
+                if (Array.isArray(res)) {
+                    res.forEach(function (group) {
+                        if (group && Array.isArray(group.results)) list = list.concat(group.results);
+                    });
+                }
+                var targetYear = element.release_date ? String(element.release_date).slice(0, 4) : '';
+                var best = list.find(function (c) {
+                    var cy = String(c.release_date || c.first_air_date || '').slice(0, 4);
+                    return targetYear && cy === targetYear;
+                }) || list[0];
+                if (best && best.id) {
+                    if (element.kinopoisk_id && !best.kinopoisk_id) best.kinopoisk_id = element.kinopoisk_id;
+                    if (element.imdb_id && !best.imdb_id) best.imdb_id = element.imdb_id;
+                    Lampa.Activity.push({
+                        url: '',
+                        component: 'full',
+                        id: best.id,
+                        method: best.name ? 'tv' : 'movie',
+                        card: best,
+                        source: 'tmdb'
+                    });
+                } else {
+                    openFallback();
+                }
+            }, openFallback);
         }
 
         function decodeQuery(rawQ) {
@@ -1810,7 +1844,7 @@
             },
             onMore: function () {},
             onSelect: function (params, close) {
-                openInKino(params && params.element, close);
+                openMovieCard(params && params.element, close);
             }
         });
 
@@ -1876,7 +1910,7 @@
             },
             onMore: function () {},
             onSelect: function (params, close) {
-                openInKino(params && params.element, close);
+                openMovieCard(params && params.element, close);
             }
         });
     }
