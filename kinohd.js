@@ -5,8 +5,21 @@
     window.plugin_kino_ready = true;
 
     var PLUGIN_ID = 'kino_online';
-    var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.9';
+    var PLUGIN_NAME = 'LetovKino';
+    var BUTTON_NAME = 'Онлайн 🖼️';
+    var PLUGIN_VERSION = '1.2.0';
+
+    function getBoolSetting(key, defVal) {
+        try {
+            if (window.Lampa && Lampa.Storage && Lampa.Storage.get) {
+                var v = Lampa.Storage.get(key, defVal);
+                if (typeof v === 'boolean') return v;
+                if (v === 'true' || v === '1' || v === 1) return true;
+                if (v === 'false' || v === '0' || v === 0) return false;
+            }
+        } catch (e) {}
+        return defVal;
+    }
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1047,7 +1060,9 @@
         var topBar = $(
             '<div class="kino-topbar" style="display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.8em 1.5em;">' +
                 '<div class="kino-status" style="opacity: 0.9; font-size: 0.95em; flex: 1;"></div>' +
-                '<div class="selector kino-copy-btn" style="padding: 0.5em 1em; border-radius: 0.5em; background: rgba(255,180,0,0.22); white-space: nowrap; font-size: 0.9em;">📋 Лог</div>' +
+                (getBoolSetting('letovkino_show_log', true)
+                    ? '<div class="selector kino-copy-btn" style="padding: 0.5em 1em; border-radius: 0.5em; background: rgba(255,180,0,0.22); white-space: nowrap; font-size: 0.9em;">📋 Лог</div>'
+                    : '') +
             '</div>'
         );
         var statusEl = topBar.find('.kino-status');
@@ -1144,6 +1159,7 @@
             var isApk = getRchType() === 'apk';
             var activeSources = SOURCES.filter(function (s) {
                 return s.enabled &&
+                    getBoolSetting('letovkino_src_' + s.id, true) &&
                     (!s.movieOnly || !movie.is_serial) &&
                     (!s.apkOnly || isApk) &&
                     (!s.animeOnly || movie.is_anime);
@@ -1719,7 +1735,7 @@
                 '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">' +
                     '<path d="M8 5v14l11-7z"/>' +
                 '</svg>' +
-                '<span>' + PLUGIN_NAME + '</span>' +
+                '<span>' + BUTTON_NAME + '</span>' +
             '</div>'
         );
 
@@ -1764,6 +1780,8 @@
 
     function registerSearchSources() {
         if (!window.Lampa || !Lampa.Search || !Lampa.Search.addSource) return;
+
+        if (getBoolSetting('letovkino_search_tabs', true)) {
 
         function openMovieCard(element, close) {
             if (typeof close === 'function') close();
@@ -1939,10 +1957,12 @@
                 openMovieCard(params && params.element, close);
             }
         });
+        }
 
         // Скрываем лишние вкладки поиска (CUB и AI ассистент)
         var unwantedRe = /^(cub|ai([\s\-]|$)|ии([\s\-]|$))/i;
         function pruneUnwantedSearchTabs() {
+            if (!getBoolSetting('letovkino_hide_cub_ai', true)) return;
             try {
                 $('.search .selector, .search-sources .selector, .search-box__tabs .selector, .search-source__tab').each(function () {
                     var $el = $(this);
@@ -1966,10 +1986,53 @@
         }
     }
 
+    function registerSettings() {
+        if (!window.Lampa || !Lampa.SettingsApi || !Lampa.SettingsApi.addComponent) return;
+
+        Lampa.SettingsApi.addComponent({
+            component: 'letovkino_settings',
+            name: PLUGIN_NAME,
+            icon: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>'
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'letovkino_settings',
+            param: { name: 'letovkino_show_log', type: 'trigger', default: true },
+            field: { name: 'Кнопка «📋 Лог»', description: 'Показывать кнопку копирования лога на экране онлайн-источников' }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'letovkino_settings',
+            param: { name: 'letovkino_search_tabs', type: 'trigger', default: true },
+            field: { name: 'Вкладки Filmix и Kodik в поиске', description: 'Добавлять вкладки в глобальный поиск Lampa (требуется перезапуск)' }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'letovkino_settings',
+            param: { name: 'letovkino_hide_cub_ai', type: 'trigger', default: true },
+            field: { name: 'Скрывать CUB и AI-ассистент', description: 'Убирать лишние вкладки из окна глобального поиска' }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'letovkino_settings',
+            param: { type: 'title' },
+            field: { name: 'Источники' }
+        });
+
+        SOURCES.forEach(function (src) {
+            Lampa.SettingsApi.addParam({
+                component: 'letovkino_settings',
+                param: { name: 'letovkino_src_' + src.id, type: 'trigger', default: true },
+                field: { name: src.title }
+            });
+        });
+    }
+
     function init() {
         injectStyles();
         Lampa.Component.add(PLUGIN_ID, KinoComponent);
         Lampa.Listener.follow('full', addButtonToCard);
+        registerSettings();
         registerSearchSources();
 
         if (Lampa.Manifest && Lampa.Manifest.plugins) {
@@ -1988,7 +2051,7 @@
                 if (Array.isArray(savedPlugins)) {
                     var changed = false;
                     savedPlugins.forEach(function (p) {
-                        if (p && typeof p.url === 'string' && !p.name &&
+                        if (p && typeof p.url === 'string' && (!p.name || p.name === 'Кино') &&
                             (p.url.indexOf('/kino') !== -1 || p.url.indexOf('kinohd') !== -1)) {
                             p.name = PLUGIN_NAME;
                             changed = true;
