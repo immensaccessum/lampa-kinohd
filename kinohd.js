@@ -6,7 +6,7 @@
 
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'Кино';
-    var PLUGIN_VERSION = '1.1.3';
+    var PLUGIN_VERSION = '1.1.4';
     var GLOBAL_SEARCH_LOGS = [];
     function addSearchLog(line) {
         GLOBAL_SEARCH_LOGS.push(line);
@@ -1838,7 +1838,7 @@
                 filmixNet.clear();
             },
             params: {
-                lazy: true,
+                lazy: false,
                 align_left: true,
                 is_parser: true
             },
@@ -1904,7 +1904,7 @@
                 kodikNet.clear();
             },
             params: {
-                lazy: true,
+                lazy: false,
                 align_left: true,
                 is_parser: true
             },
