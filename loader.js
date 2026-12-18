@@ -15,10 +15,10 @@
         var r = ref || 'main';
         var bust = '?t=' + Date.now();
         return [
-            'https://cdn.jsdelivr.net/gh/' + REPO + '@' + r + '/kinohd.js' + bust,
-            'https://fastly.jsdelivr.net/gh/' + REPO + '@' + r + '/kinohd.js' + bust,
-            'https://gcore.jsdelivr.net/gh/' + REPO + '@' + r + '/kinohd.js' + bust,
-            'https://raw.githubusercontent.com/' + REPO + '/' + r + '/kinohd.js' + bust
+            'https://cdn.jsdelivr.net/gh/' + REPO + '@' + r + '/kinohd.min.js' + bust,
+            'https://fastly.jsdelivr.net/gh/' + REPO + '@' + r + '/kinohd.min.js' + bust,
+            'https://gcore.jsdelivr.net/gh/' + REPO + '@' + r + '/kinohd.min.js' + bust,
+            'https://raw.githubusercontent.com/' + REPO + '/' + r + '/kinohd.min.js' + bust
         ];
     }
 
