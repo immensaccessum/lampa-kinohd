@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.11';
+    var PLUGIN_VERSION = '1.3.12';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -2076,7 +2076,7 @@
                             if (data[i] && data[i].results && data[i].results.length) {
                                 rows.push({
                                     title: p.title,
-                                    results: data[i].results,
+                                    results: data[i].results.slice(0, 12),
                                     url: p.url,
                                     source: 'letov_filmix',
                                     page: 1,
@@ -2188,7 +2188,7 @@
                             if (data[i] && data[i].results && data[i].results.length) {
                                 rows.push({
                                     title: p.title,
-                                    results: data[i].results,
+                                    results: data[i].results.slice(0, 12),
                                     url: p.url,
                                     source: 'letov_kodik',
                                     page: 1,
