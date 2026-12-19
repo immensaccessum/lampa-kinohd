@@ -7,7 +7,7 @@
     var PLUGIN_ID = 'kino_online';
     var PLUGIN_NAME = 'LetovKino';
     var BUTTON_NAME = 'Онлайн ☀️';
-    var PLUGIN_VERSION = '1.3.14';
+    var PLUGIN_VERSION = '1.3.15';
     var LAST_LOG_GETTER = null;
 
     function getBoolSetting(key, defVal) {
@@ -1694,19 +1694,24 @@
                     function buildPlayerItem(el, chosenUrl, isCurrent) {
                         var obj = {
                             title: el.title || movie.search_title,
-                            url: (!isCurrent && (el.isCall || el.isKodik))
-                                ? function (call) {
-                                    var onDone = function () {
-                                        if (el.season || el.episode) setEpisodeWatched(movie, el, true);
-                                        addLog('PLAY NEXT: ' + el.url);
-                                        call(el.url);
-                                    };
-                                    var onFail = function () { call(''); };
-                                    if (el.isKodik) resolveKodikItem(el, onDone, onFail);
-                                    else resolveCallItem(el, onDone, onFail);
-                                }
-                                : (chosenUrl || el.url)
+                            url: chosenUrl || el.url
                         };
+                        if (!isCurrent && (el.isCall || el.isKodik)) {
+                            obj.url = function (call) {
+                                var onDone = function () {
+                                    if (el.season || el.episode) setEpisodeWatched(movie, el, true);
+                                    addLog('PLAY NEXT: ' + el.url);
+                                    obj.url = el.url;
+                                    call();
+                                };
+                                var onFail = function () {
+                                    obj.url = '';
+                                    call();
+                                };
+                                if (el.isKodik) resolveKodikItem(el, onDone, onFail);
+                                else resolveCallItem(el, onDone, onFail);
+                            };
+                        }
                         if (el.subtitles && el.subtitles.length) {
                             obj.subtitles = el.subtitles;
                         }
